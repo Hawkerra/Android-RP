@@ -98,7 +98,14 @@ const withOriginal = (override, original) => (override?.trim() ? override.replac
 /** The chat's optional World and Story fields. */
 function storyWorldBlocks(chat, M) {
   const out = [];
-  if (chat.world?.trim()) out.push(`<world>\nThe world this story takes place in. Treat it as true, even where the character sheets don't mention it:\n${M(chat.world.trim())}\n</world>`);
+  const w = chat.worldDef; // a World from the library, attached by the app
+  if (w) {
+    const lines = [`This story takes place in the world of ${w.name}. Everything here is true in this story. Where a character sheet conflicts with it, the world takes precedence.`];
+    if (w.overview?.trim()) lines.push(w.overview.trim());
+    if (w.everyone?.trim()) lines.push(`Everyone in this world, including {{user}} and every character, has these traits, even if their own description doesn't mention them:\n${M(w.everyone.trim())}`);
+    out.push(`<world name="${w.name}">\n${M(lines.join('\n\n'))}\n</world>`);
+  }
+  if (chat.world?.trim()) out.push(`<world${w ? '_notes' : ''}>\n${w ? 'More about the world, for this chat only' : 'The world this story takes place in'}. Treat it as true, even where the character sheets don't mention it:\n${M(chat.world.trim())}\n</world${w ? '_notes' : ''}>`);
   if (chat.story?.trim()) out.push(`<story>\nThe premise and broad direction of this story. Steer toward it over time, and don't rush it:\n${M(chat.story.trim())}\n</story>`);
   return out;
 }
@@ -432,7 +439,8 @@ export function buildContinuityCheck(chat, speaker, reply, { settings, character
   }
   const scenario = chat.scenario || speaker.scenario;
   if (scenario) record.push(`### Scenario\n${clip(M(scenario), 1200)}`);
-  if (chat.world?.trim()) record.push(`### World\n${clip(M(chat.world), 1500)}`);
+  if (chat.worldDef) record.push(`### World: ${chat.worldDef.name}\n${clip(M([chat.worldDef.overview, chat.worldDef.everyone && `Everyone in this world: ${chat.worldDef.everyone}`].filter(Boolean).join('\n')), 2000)}`);
+  if (chat.world?.trim()) record.push(`### World${chat.worldDef ? ' (more, this chat only)' : ''}\n${clip(M(chat.world), 1500)}`);
   if (chat.story?.trim()) record.push(`### Story premise\n${clip(M(chat.story), 1000)}`);
   const notes = trackerBlock(chat, history);
   if (notes) record.push(`### Scene notes (kept automatically)\n${notes.replace(/<\/?scene_notes>/g, '').trim()}`);
@@ -645,4 +653,37 @@ export function cleanRewrite(raw, original) {
   const lead = original.match(/^\s*/)[0];
   const trail = original.match(/\s*$/)[0];
   return lead + t + trail;
+}
+
+// ---------- Worlds ----------
+
+export const WORLD_ADAPT_PROMPT = `You adapt a roleplay character's description so the character belongs in a particular world.
+
+Rules:
+- Keep everything about the character that does not conflict with the world: personality, history, relationships, appearance, voice. Keep the original wording wherever you can.
+- Give the character every trait the world says everyone has (for example physical features), worked naturally into the description as part of who they are.
+- Where a detail conflicts with the world's setting (technology, species, places, institutions), change it to the closest equivalent that fits the world.
+- Do not invent new backstory beyond what the changes need. Keep any {{char}} and {{user}} placeholders as they are.
+- Output only the adapted description: no title, no notes, no commentary.`;
+
+/** Messages asking the helper model to adapt one description to a world. */
+export function buildWorldAdaptation(world, name, description, isPlayer = false) {
+  const worldText = [`World: ${world.name}`, world.overview?.trim() && `Setting:\n${world.overview.trim()}`, world.everyone?.trim() && `Everyone in this world has:\n${world.everyone.trim()}`].filter(Boolean).join('\n\n');
+  return [
+    { role: 'system', content: WORLD_ADAPT_PROMPT },
+    { role: 'user', content: `${worldText}\n\n${isPlayer ? "The human player's character" : 'Character'}: ${name}\nDescription:\n${description}\n\nWrite the adapted description.` },
+  ];
+}
+
+/** Short fingerprint of what an adaptation was made from, to spot when the world or card changed since. */
+export function adaptationKey(world, description) {
+  const s = [world.overview || '', world.everyone || '', description || ''].join('\u0001');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+
+/** Tidies a model's adapted description (code fences, a leading label it added). */
+export function cleanAdaptation(raw) {
+  return String(raw).replace(/```[a-z]*\n?|```/gi, '').replace(/^\s*(adapted description|description)\s*:\s*/i, '').trim();
 }

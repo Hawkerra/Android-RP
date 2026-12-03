@@ -1,5 +1,5 @@
 import {
-  db, uid, loadSettings, saveSettings, newCharacter, newLorebook, newEntry, newChat, newMessage, newPersona, msgText,
+  db, uid, loadSettings, saveSettings, newCharacter, newLorebook, newEntry, newChat, newMessage, newPersona, newWorld, msgText,
   CHUB_PRESETS, DEFAULT_PROMPTS,
 } from './db.js';
 import {
@@ -11,7 +11,7 @@ import {
   buildPrompt, generate, cleanReply, listModels, pickSpeakers, macros, estimateTokens,
   buildContinuityCheck, parseContinuity, locateQuote, PERSONA_SPLIT_PROMPT, parsePersonaSplit,
   emptyTracker, buildTrackerUpdate, parseTrackerUpdate, mergeTracker, openingInstruction,
-  impersonateInstruction, rewriteInstruction, cleanRewrite,
+  impersonateInstruction, rewriteInstruction, cleanRewrite, buildWorldAdaptation, adaptationKey, cleanAdaptation,
 } from './engine.js';
 import { saveFile, onBack, isNative } from './native.js';
 import {
@@ -27,6 +27,8 @@ const S = {
   books: {},
   chats: {},
   personas: {},
+  worlds: {},
+  worldSeg: 'worlds', // Worlds tab: 'worlds' or 'lorebooks'
   homeTab: 'chats',
   personaQuery: '',
   personaFolder: '*',   // '*' = all, '' = unfiled, otherwise a folder name
@@ -45,6 +47,7 @@ const saveChar = (c) => { S.chars[c.id] = touch(c); return db.put('characters', 
 const saveBook = (b) => { S.books[b.id] = touch(b); return db.put('lorebooks', b); };
 const saveChat = (c) => { S.chats[c.id] = touch(c); return db.put('chats', c); };
 const savePersona = (p) => { S.personas[p.id] = touch(p); return db.put('personas', p); };
+const saveWorld = (w) => { S.worlds[w.id] = touch(w); return db.put('worlds', w); };
 const persistSettings = debounce(() => saveSettings(S.settings), 300);
 
 const sortByUpdated = (o) => Object.values(o).sort((a, b) => b.updated - a.updated);
@@ -101,7 +104,7 @@ function bindFields(root, obj, onChange) {
 
 // ---------- routing ----------
 
-const HOME_TABS = ['chats', 'characters', 'personas', 'lorebooks', 'settings'];
+const HOME_TABS = ['chats', 'characters', 'personas', 'worlds', 'settings'];
 
 const go = (h) => { location.hash = h; };
 const parts = () => location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
@@ -121,6 +124,8 @@ function route() {
     case 'lore': return viewLoreEditor(id);
     case 'chub': return viewChub();
     case 'persona': return S.personas[id] ? viewPersonaEditor(S.personas[id]) : go('/personas');
+    case 'world': return S.worlds[id] ? viewWorldEditor(S.worlds[id]) : go('/worlds');
+    case 'lorebooks': S.worldSeg = 'lorebooks'; S.homeTab = 'worlds'; return viewHome(); // lorebooks live in the Worlds tab
     default:
       if (HOME_TABS.includes(view)) S.homeTab = view;
       return viewHome();
@@ -148,25 +153,28 @@ function handleActs(map) {
 
 function viewHome() {
   const tab = S.homeTab;
-  const titles = { chats: 'Chats', characters: 'Characters', personas: 'Personas', lorebooks: 'Lorebooks', settings: 'Settings' };
+  const titles = { chats: 'Chats', characters: 'Characters', personas: 'Personas', worlds: 'Worlds', settings: 'Settings' };
   const actions = {
     chats: '',
     characters: `<button class="icon-btn" data-act="chub" aria-label="Browse bots">${ICON.search}</button><button class="icon-btn" data-act="importChar" aria-label="Import">${ICON.upload}</button>`,
-    lorebooks: `<button class="icon-btn" data-act="importBook" aria-label="Import">${ICON.upload}</button>`,
+    worlds: `<button class="icon-btn" data-act="${S.worldSeg === 'lorebooks' ? 'importBook' : 'importWorld'}" aria-label="Import">${ICON.upload}</button>`,
     personas: `<button class="icon-btn" data-act="folders" aria-label="Folders">${ICON.folder}</button><button class="icon-btn" data-act="importPersona" aria-label="Import">${ICON.upload}</button>`,
     settings: '',
   }[tab];
-  const body = { chats: homeChats, characters: homeChars, personas: homePersonas, lorebooks: homeBooks, settings: homeSettings }[tab]();
+  const body = { chats: homeChats, characters: homeChars, personas: homePersonas, worlds: homeWorlds, settings: homeSettings }[tab]();
   const tabBtn = (t, icon) => `<button class="tab ${tab === t ? 'on' : ''}" data-act="tab" data-tab="${t}">${icon}<span>${titles[t]}</span></button>`;
   app.innerHTML = `${header({ title: titles[tab], back: false, actions })}
     <main class="scroll pad-bottom" id="main">${body}</main>
     ${tab !== 'settings' ? `<button class="fab" data-act="new" aria-label="New">${ICON.plus}</button>` : ''}
-    <nav class="tabs">${tabBtn('chats', ICON.chat)}${tabBtn('characters', ICON.people)}${tabBtn('personas', ICON.mask)}${tabBtn('lorebooks', ICON.book)}${tabBtn('settings', ICON.gear)}</nav>`;
+    <nav class="tabs">${tabBtn('chats', ICON.chat)}${tabBtn('characters', ICON.people)}${tabBtn('personas', ICON.mask)}${tabBtn('worlds', ICON.globe)}${tabBtn('settings', ICON.gear)}</nav>`;
 
   handleActs({
     tab: (el) => go('/' + el.dataset.tab),
     chub: () => go('/chub'),
-    new: () => ({ chats: newChatFlow, characters: createCharacter, personas: createPersona, lorebooks: createBook })[tab](),
+    new: () => ({ chats: newChatFlow, characters: createCharacter, personas: createPersona, worlds: S.worldSeg === 'lorebooks' ? createBook : createWorld })[tab](),
+    seg: (el) => { S.worldSeg = el.dataset.seg; viewHome(); },
+    openWorld: (el) => go('/world/' + el.dataset.id),
+    importWorld: importWorldFile,
     openChat: (el) => go('/chat/' + el.dataset.id),
     chatMenu: (el, e) => { e.stopPropagation(); chatMenu(S.chats[el.dataset.id]); },
     openChar: (el) => go('/char/' + el.dataset.id),
@@ -225,13 +233,14 @@ const emptyState = (t, s) => `<div class="empty"><h2>${esc(t)}</h2><p>${esc(s)}<
 
 // ---------- new chat ----------
 
-function pickCharacters(title, exclude = [], okLabel = 'Start chat') {
+function pickCharacters(title, exclude = [], okLabel = 'Start chat', worldId = undefined) {
   const chars = sortByUpdated(S.chars).filter((c) => !exclude.includes(c.id));
   if (!chars.length) { toast('No characters available'); return Promise.resolve(null); }
   const order = [];
   return sheet(`<h3>${esc(title)}</h3><input class="input" placeholder="Filter…" data-f>
     <div class="pick-list">${chars.map((c) => `<label class="pick" data-name="${esc(c.name.toLowerCase())}"><input type="checkbox" value="${c.id}"><img src="${avatarOf(c)}" alt=""><span>${esc(c.name)}</span><b class="ord"></b></label>`).join('')}</div>
     <label class="check"><input type="checkbox" data-allg> Add greetings from every character</label>
+    ${worldId !== undefined && Object.keys(S.worlds).length ? `<label>🌍 World (optional)${worldSelectHtml(worldId, 'data-world')}</label>` : ''}
     <div class="row end"><button class="btn ghost" data-x="0">Cancel</button><button class="btn primary" data-x="1">${esc(okLabel)}</button></div>`,
   (el, close) => {
     el.querySelector('[data-f]').addEventListener('input', (e) => {
@@ -250,7 +259,7 @@ function pickCharacters(title, exclude = [], okLabel = 'Start chat') {
       if (!b) return;
       if (b.dataset.x === '0') return close(null);
       if (!order.length) return toast('Pick at least one character');
-      close({ ids: [...order], allGreetings: el.querySelector('[data-allg]').checked });
+      close({ ids: [...order], allGreetings: el.querySelector('[data-allg]').checked, worldId: el.querySelector('[data-world]')?.value || null });
     });
   });
 }
@@ -262,19 +271,20 @@ function greetingMessage(c, userName = defaultPersona().name) {
   return newMessage({ role: 'char', charId: c.id, name: c.name, swipes });
 }
 
-async function startChat(ids, allGreetings = false) {
-  const chat = newChat({ characterIds: ids });
+async function startChat(ids, allGreetings = false, worldId = null) {
+  const chat = newChat({ characterIds: ids, worldId: S.worlds[worldId] ? worldId : null });
   for (const id of allGreetings ? ids : ids.slice(0, 1)) {
     const g = greetingMessage(S.chars[id]);
     if (g) chat.messages.push(g);
   }
   await saveChat(chat);
   go('/chat/' + chat.id);
+  if (chat.worldId) adaptCast(chat); // background: fit the cast to the world
 }
 
 async function newChatFlow() {
-  const r = await pickCharacters('New chat — pick characters');
-  if (r) startChat(r.ids, r.allGreetings);
+  const r = await pickCharacters('New chat — pick characters', [], 'Start chat', null);
+  if (r) startChat(r.ids, r.allGreetings, r.worldId);
 }
 
 function chatMenu(chat) {
@@ -550,7 +560,7 @@ const settingsActs = {
     S.settings.prompts = { ...DEFAULT_PROMPTS }; persistSettings.flush(); viewHome();
   },
   backup: async () => {
-    const data = { app: 'chatforge', version: 1, exported: Date.now(), settings: S.settings, characters: Object.values(S.chars), lorebooks: Object.values(S.books), chats: Object.values(S.chats), personas: Object.values(S.personas) };
+    const data = { app: 'chatforge', version: 1, exported: Date.now(), settings: S.settings, characters: Object.values(S.chars), lorebooks: Object.values(S.books), chats: Object.values(S.chats), personas: Object.values(S.personas), worlds: Object.values(S.worlds) };
     await saveFile(`chatforge-backup-${new Date().toISOString().slice(0, 10)}.json`, new Blob([JSON.stringify(data)], { type: 'application/json' }));
     toast('Backup contains your API keys — keep it private.', 4000);
   },
@@ -565,13 +575,14 @@ const settingsActs = {
       for (const b of d.lorebooks) await saveBook(b);
       for (const c of d.chats) await saveChat(c);
       for (const p of d.personas || []) await savePersona(p);
+      for (const w of d.worlds || []) await saveWorld(w);
       if (d.settings) { S.settings = { ...S.settings, ...d.settings }; await saveSettings(S.settings); }
       toast('Backup imported'); viewHome();
     } catch (e) { toast(e.message, 4000); }
   },
   wipe: async () => {
     if (!(await confirmBox('Erase ALL characters, lorebooks, chats and settings? This cannot be undone.', 'Erase everything', true))) return;
-    for (const s of ['characters', 'lorebooks', 'chats', 'personas', 'kv']) await db.clear(s);
+    for (const s of ['characters', 'lorebooks', 'chats', 'personas', 'worlds', 'kv']) await db.clear(s);
     location.reload();
   },
 };
@@ -858,6 +869,232 @@ function pickPersona(title, currentId = null, allowDefault = false) {
 }
 
 // =====================================================================
+// WORLDS
+// =====================================================================
+
+// A chat's cast as the prompts see it: in a chat set in a World, each character's description
+// (and the persona's public one) is swapped for its adaptation to that world. Cards are never changed.
+function castFor(chat) {
+  const world = S.worlds[chat.worldId];
+  const persona = personaFor(chat);
+  if (!world) return { characters: S.chars, persona };
+  const ad = chat.adaptations || {};
+  const characters = { ...S.chars };
+  for (const id of chat.characterIds) {
+    const a = ad[id];
+    if (S.chars[id] && a?.worldId === world.id && a.text) characters[id] = { ...S.chars[id], description: a.text };
+  }
+  const pa = ad['persona:' + persona.id];
+  return { characters, persona: pa?.worldId === world.id && pa.text ? { ...persona, description: pa.text } : persona };
+}
+
+/** Everyone whose description gets adapted in this chat: [{ key, name, description, isPlayer }]. */
+function adaptationTargets(chat, world) {
+  const out = chat.characterIds.map((id) => S.chars[id]).filter((c) => c?.description?.trim())
+    .map((c) => ({ key: c.id, name: c.name, description: c.description, isPlayer: false }));
+  const p = personaFor(chat);
+  if (world.adaptPersona && p.description?.trim()) out.push({ key: 'persona:' + p.id, name: p.name, description: p.description, isPlayer: true });
+  return out;
+}
+
+/** 'ok' | 'outdated' | 'missing' | 'running' | 'error' for one adaptation. */
+function adaptationStatus(chat, world, t) {
+  const a = chat.adaptations?.[t.key];
+  if (S.adaptRunning?.has(chat.id + t.key)) return 'running';
+  if (!a || a.worldId !== world.id) return S.adaptErrors?.[chat.id + t.key] ? 'error' : 'missing';
+  return a.key === adaptationKey(world, t.description) ? 'ok' : 'outdated';
+}
+
+const adaptJobs = new Map(); // chat id -> running adaptation batch
+
+/**
+ * Writes world-adapted descriptions for the chat's cast with the helper model.
+ * Skips ones already current, and ones the player edited by hand, unless `force` names them.
+ */
+async function adaptCast(chat, { force = [], quiet = true } = {}) {
+  const world = S.worlds[chat.worldId];
+  if (!world) return;
+  const conn = helperConn();
+  if (!conn?.baseUrl) { if (!quiet) toast('Set up an API connection in Settings first'); return; }
+  if (adaptJobs.has(chat.id)) await adaptJobs.get(chat.id);
+  chat.adaptations ||= {};
+  const todo = adaptationTargets(chat, world).filter((t) => {
+    if (force.includes(t.key)) return true;
+    const a = chat.adaptations[t.key];
+    if (a?.worldId === world.id && a.edited) return false; // hand-edited: keep, even if outdated
+    return adaptationStatus(chat, world, t) !== 'ok';
+  });
+  if (!todo.length) return;
+  S.adaptRunning ||= new Set();
+  S.adaptErrors ||= {};
+  const job = Promise.all(todo.map(async (t) => {
+    S.adaptRunning.add(chat.id + t.key);
+    refreshWorldPanel(chat);
+    try {
+      const raw = await generate(conn, helperGen(Math.max(600, estimateTokens(t.description) * 2 + 200)), { messages: buildWorldAdaptation(world, t.name, t.description, t.isPlayer) });
+      const text = cleanAdaptation(raw);
+      if (!text) throw new Error('The model returned nothing');
+      chat.adaptations[t.key] = { worldId: world.id, key: adaptationKey(world, t.description), text, at: Date.now(), edited: false };
+      delete S.adaptErrors[chat.id + t.key];
+    } catch (e) {
+      S.adaptErrors[chat.id + t.key] = e instanceof TypeError ? "couldn't reach the API" : e.message;
+    } finally {
+      S.adaptRunning.delete(chat.id + t.key);
+    }
+  })).then(async () => {
+    await saveChat(chat);
+    const failed = todo.filter((t) => S.adaptErrors[chat.id + t.key]);
+    if (failed.length && !quiet) toast(`Couldn't adapt ${failed.map((t) => t.name).join(', ')} to the world`, 5000);
+    refreshWorldPanel(chat);
+  });
+  adaptJobs.set(chat.id, job);
+  try { await job; } finally { adaptJobs.delete(chat.id); }
+}
+
+/** Redraws the world section of chat settings, if it's on screen. */
+function refreshWorldPanel(chat) {
+  const box = $('#worldCast');
+  if (box && location.hash === `#/chat/${chat.id}/settings`) box.innerHTML = worldCastHtml(chat);
+}
+
+function worldCastHtml(chat) {
+  const world = S.worlds[chat.worldId];
+  if (!world) return '';
+  const label = {
+    ok: '<span class="badge ok">✓ Adapted</span>', outdated: '<span class="badge warn">Outdated</span>',
+    missing: '<span class="badge">Not adapted yet</span>', running: '<span class="badge"><span class="spin-sm"></span> Adapting…</span>',
+    error: '<span class="badge err">Failed</span>',
+  };
+  const rows = adaptationTargets(chat, world).map((t) => {
+    const st = adaptationStatus(chat, world, t);
+    const edited = chat.adaptations?.[t.key]?.worldId === world.id && chat.adaptations[t.key].edited;
+    return `<div class="member"><span class="grow"><b>${esc(t.name)}</b>${t.isPlayer ? ' <span class="muted small">(you)</span>' : ''}<br>${label[st]}${edited ? ' <span class="badge">edited</span>' : ''}</span>
+      ${['ok', 'outdated'].includes(st) ? `<button class="btn sm" data-act="adView" data-k="${esc(t.key)}">View</button>` : ''}
+      <button class="btn ghost sm" data-act="adRedo" data-k="${esc(t.key)}" ${st === 'running' ? 'disabled' : ''}>${st === 'missing' || st === 'error' ? 'Adapt' : '↻'}</button></div>`;
+  }).join('');
+  return `<p class="hint">Each description below is rewritten to fit ${esc(world.name)}, for this chat only. Until one is ready, the world's rules still apply.</p>${rows || '<p class="muted small">No descriptions to adapt.</p>'}`;
+}
+
+/** Shows (and lets the player edit) one adaptation next to the original description. */
+function viewAdaptation(chat, key) {
+  const world = S.worlds[chat.worldId];
+  const t = adaptationTargets(chat, world).find((x) => x.key === key);
+  const a = chat.adaptations?.[key];
+  if (!t || !a) return;
+  sheet(`<h3>${esc(t.name)} in ${esc(world.name)}</h3>
+    <p class="hint">Used instead of the card's description in this chat only. Editing it keeps your version, even if the world changes.</p>
+    <textarea class="input" rows="10" data-ad>${esc(a.text)}</textarea>
+    <details class="orig"><summary class="muted small">Original description</summary><div class="small pre">${esc(t.description)}</div></details>
+    <div class="row end"><button class="btn ghost" data-x="0">Cancel</button><button class="btn primary" data-x="1">Save</button></div>`,
+  (el, close) => el.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-x]');
+    if (!b) return;
+    if (b.dataset.x === '1') {
+      const text = el.querySelector('[data-ad]').value.trim();
+      if (text && text !== a.text) { chat.adaptations[key] = { ...a, text, edited: true }; await saveChat(chat); refreshWorldPanel(chat); }
+    }
+    close();
+  }));
+}
+
+function worldSelectHtml(selectedId, attrs = '') {
+  const worlds = Object.values(S.worlds).sort((a, b) => a.name.localeCompare(b.name));
+  return `<select class="input" ${attrs}><option value="">No world</option>${worlds.map((w) => `<option value="${w.id}" ${w.id === selectedId ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>`;
+}
+
+// ---------- worlds library (Worlds tab) ----------
+
+function homeWorlds() {
+  const seg = `<div class="seg"><button class="${S.worldSeg !== 'lorebooks' ? 'on' : ''}" data-act="seg" data-seg="worlds">🌍 Worlds</button><button class="${S.worldSeg === 'lorebooks' ? 'on' : ''}" data-act="seg" data-seg="lorebooks">📚 Lorebooks</button></div>`;
+  if (S.worldSeg === 'lorebooks') return seg + homeBooks();
+  const worlds = sortByUpdated(S.worlds);
+  if (!worlds.length) return seg + emptyState('No worlds yet', 'A world is a setting several bots can share. Bots in a chat set in a world are adapted to fit it — e.g. if everyone in the world has horns and a tail, so will they, in that chat only. Tap + to create one.');
+  const uses = (w) => Object.values(S.chats).filter((c) => c.worldId === w.id).length;
+  return seg + `<div class="grid">${worlds.map((w) => `<div class="card" data-act="openWorld" data-id="${w.id}">
+    ${w.image ? `<img src="${w.image}" alt="">` : `<div class="world-ph">🌍</div>`}
+    <div class="card-body"><div class="card-title">${esc(w.name)}</div><div class="card-sub">${esc((w.overview || w.everyone).slice(0, 80))}</div>
+    <div class="muted small">${uses(w)} chat${uses(w) === 1 ? '' : 's'}</div></div></div>`).join('')}</div>`;
+}
+
+async function createWorld() {
+  const w = newWorld();
+  await saveWorld(w);
+  go('/world/' + w.id);
+}
+
+function exportWorld(w) {
+  const { name, overview, everyone, image } = w;
+  const data = { app: 'chatforge', kind: 'world', world: { name, overview, everyone, image, lorebooks: w.lorebookIds.map((id) => S.books[id]).filter(Boolean).map(lorebookToJson) } };
+  saveFile(`${safeName(w.name)}.world.json`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+}
+
+async function importWorldFile() {
+  const f = await pickFile('.json,application/json');
+  if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    const src = j.world || j;
+    if (!src.name || (src.overview == null && src.everyone == null)) throw new Error("That file isn't a ChatForge world");
+    const w = newWorld({ name: String(src.name), overview: String(src.overview || ''), everyone: String(src.everyone || ''), image: src.image || '' });
+    for (const lb of src.lorebooks || []) { const b = lorebookFromJson(lb, `${w.name} lore`); await saveBook(b); w.lorebookIds.push(b.id); }
+    await saveWorld(w);
+    toast(`Imported world “${w.name}”`);
+    go('/world/' + w.id);
+  } catch (e) { toast(e.message, 4000); }
+}
+
+function viewWorldEditor(w) {
+  const save = debounce(() => saveWorld(w), 400);
+  const books = sortByUpdated(S.books);
+  const chats = Object.values(S.chats).filter((c) => c.worldId === w.id);
+  app.innerHTML = `${header({ title: esc(w.name), sub: 'World', actions: `<button class="btn primary sm" data-act="chat">Chat here</button><button class="icon-btn" data-act="more" aria-label="More">${ICON.more}</button>` })}
+  <main class="scroll pad-bottom" id="main">
+    <div class="world-cover" data-act="image">${w.image ? `<img src="${w.image}" alt="">` : '<span>🌍 Tap to add a cover image</span>'}</div>
+    <section class="panel">
+      <label>Name<input class="input" data-bind="name"></label>
+      <label><span class="sec-title">🗺 Overview</span><span class="hint">The setting: geography, history, technology or magic, factions, culture, the tone of the place.</span><textarea class="input" rows="6" data-bind="overview"></textarea></label>
+      <label><span class="sec-title">🧬 Everyone in this world…</span><span class="hint">Traits every character has here, whatever their card says. Bots in chats set in this world are adapted to include them. Example: "is born with horns and a tail, and can sense magic."</span><textarea class="input" rows="4" data-bind="everyone"></textarea></label>
+      <label class="check"><input type="checkbox" data-bind="adaptPersona"> Adapt my persona's public description too</label>
+    </section>
+    <section class="panel"><h2>World lore</h2>
+      <p class="hint">Lorebooks that are active in every chat set in this world.</p>
+      ${books.length ? books.map((b) => `<label class="check"><input type="checkbox" data-wbook value="${b.id}" ${w.lorebookIds.includes(b.id) ? 'checked' : ''}> ${esc(b.name)}</label>`).join('') : '<p class="muted small">No lorebooks yet. Create them in the Lorebooks section of this tab.</p>'}
+    </section>
+    <section class="panel"><h2>Chats in this world</h2>
+      ${chats.length ? chats.map((c) => `<div class="row-item" data-act="openChat" data-id="${c.id}">${avStack(c.characterIds)}<div class="grow"><div class="ri-title">${esc(chatTitle(c))}</div></div></div>`).join('') : '<p class="muted small">None yet. Tap “Chat here”, or pick this world when starting a chat.</p>'}
+    </section>
+  </main>`;
+  const main = $('#main');
+  bindFields(main, w, (path) => { if (path === 'name') $('.top .title').firstChild.textContent = w.name; save(); });
+  main.addEventListener('change', (e) => { if (e.target.hasAttribute('data-wbook')) { w.lorebookIds = $$('[data-wbook]:checked', main).map((x) => x.value); save(); } });
+  handleActs({
+    image: async () => {
+      const f = await pickFile('image/*');
+      if (!f) return;
+      w.image = await resizeImage(await readAsDataUrl(f), 768, 'image/jpeg');
+      save.flush(); viewWorldEditor(w);
+    },
+    openChat: (el) => go('/chat/' + el.dataset.id),
+    chat: async () => {
+      save.flush();
+      const r = await pickCharacters(`New chat in ${w.name}`, [], 'Start chat', w.id);
+      if (r) startChat(r.ids, r.allGreetings, r.worldId);
+    },
+    more: () => menu(w.name, [
+      { label: 'Export world (JSON, with its lore)', run: () => exportWorld(w) },
+      { label: 'Duplicate', run: async () => { const d = { ...structuredClone(w), id: uid(), name: w.name + ' (copy)', created: Date.now() }; await saveWorld(d); go('/world/' + d.id); } },
+      w.image && { label: 'Remove cover image', run: () => { w.image = ''; save.flush(); viewWorldEditor(w); } },
+      { label: 'Delete world', danger: true, run: async () => {
+        if (!(await confirmBox(`Delete “${w.name}”? ${chats.length ? `${chats.length} chat${chats.length > 1 ? 's' : ''} set in it will go back to having no world.` : ''}`, 'Delete', true))) return;
+        for (const c of chats) { c.worldId = null; await saveChat(c); }
+        await db.del('worlds', w.id); delete S.worlds[w.id];
+        go('/worlds');
+      } },
+    ].filter(Boolean)),
+  });
+}
+
+// =====================================================================
 // CHARACTER EDITOR
 // =====================================================================
 
@@ -1136,6 +1373,7 @@ function viewLoreEditor(id) {
         if (!(await confirmBox(`Delete “${book.name}”?`, 'Delete', true))) return;
         await db.del('lorebooks', book.id); delete S.books[book.id];
         S.settings.globalLorebookIds = S.settings.globalLorebookIds.filter((x) => x !== book.id); persistSettings.flush();
+        for (const w of Object.values(S.worlds)) if (w.lorebookIds.includes(book.id)) { w.lorebookIds = w.lorebookIds.filter((x) => x !== book.id); await saveWorld(w); }
         go('/lorebooks');
       } }]),
     ]),
@@ -1333,7 +1571,7 @@ function viewChat(chat) {
   app.classList.add('view-chat');
   app.innerHTML = `<div class="chat-bg" id="chatBg"></div>${header({
     title: `<span data-act="settings">${esc(chatTitle(chat))}</span>`,
-    sub: isGroup ? `${members.length} characters · ${{ natural: 'natural order', round: 'round robin', manual: 'manual turns' }[chat.groupMode]}` : '',
+    sub: [S.worlds[chat.worldId] && `🌍 ${esc(S.worlds[chat.worldId].name)}`, isGroup && `${members.length} characters · ${{ natural: 'natural order', round: 'round robin', manual: 'manual turns' }[chat.groupMode]}`].filter(Boolean).join(' · '),
     actions: `<button class="icon-btn" data-act="tracker" aria-label="Scene tracker">${ICON.scene}<span id="trackerDot" class="tdot ${S.trackerStatus?.[chat.id]?.status || ''}"></span></button><button class="icon-btn" data-act="chatMore" aria-label="Chat options">${ICON.more}</button>`,
   })}
   <main class="scroll chat-scroll" id="msgs">${chat.messages.map((m, i) => msgHtml(chat, m, i)).join('') || `<div class="empty"><p>Say something to start the scene, or tap send with an empty box to have ${esc(members[0]?.name || 'the character')} open it.</p></div>`}</main>
@@ -1359,6 +1597,7 @@ function viewChat(chat) {
   input.addEventListener('input', () => { autoGrow(input); try { localStorage.setItem(draftKey, input.value); } catch { /* ignore */ } });
   scrollToBottom(true);
   updateChatBg(chat);
+  if (chat.worldId && S.worlds[chat.worldId]) adaptCast(chat);
 
   const findMsg = (id) => chat.messages.find((m) => m.id === id);
   handleActs({
@@ -1566,8 +1805,8 @@ function rewritePart(chat, m) {
     range = [sel[0], sel[1], text.slice(0, sel[0]), text.slice(sel[1])];
     const passage = text.slice(sel[0], sel[1]);
     const idxM = chat.messages.indexOf(m);
-    const prompt = buildPrompt(promptChat(chat), speaker, {
-      settings: { ...S.settings, persona: personaFor(chat) }, characters: S.chars, books: booksFor(chat),
+    const prompt = buildPrompt(promptChat(chat), castFor(chat).characters[speaker.id] || speaker, {
+      settings: { ...S.settings, persona: castFor(chat).persona }, characters: castFor(chat).characters, books: booksFor(chat),
       history: chat.messages.slice(0, idxM), mode: 'rewrite', asUser,
       extraInstruction: rewriteInstruction(authorName, range[2], passage, range[3], how),
     });
@@ -1647,8 +1886,8 @@ async function impersonate(chat) {
   const cur = input.value.trim();
   if (cur !== st.last) st.outline = cur; // a fresh outline, unless the box still holds the last generated post
   const persona = personaFor(chat);
-  const prompt = buildPrompt(promptChat(chat), speaker, {
-    settings: { ...S.settings, persona }, characters: S.chars, books: booksFor(chat), history: chat.messages,
+  const prompt = buildPrompt(promptChat(chat), castFor(chat).characters[speaker.id] || speaker, {
+    settings: { ...S.settings, persona: castFor(chat).persona }, characters: castFor(chat).characters, books: booksFor(chat), history: chat.messages,
     mode: 'impersonate', extraInstruction: impersonateInstruction(persona.name, st.outline),
   });
   S.impAbort = new AbortController();
@@ -1683,6 +1922,7 @@ function booksFor(chat) {
     c.lorebookIds.forEach((id) => ids.add(id));
     if (c.character_book?.entries.length) books.push(c.character_book);
   }
+  S.worlds[chat.worldId]?.lorebookIds.forEach((id) => ids.add(id));
   ids.forEach((id) => S.books[id] && books.push(S.books[id]));
   return books;
 }
@@ -1829,10 +2069,13 @@ async function generateInto(chat, m, speaker, mode, extraInstruction = '', direc
   // prompt gets current notes, but never hold a reply up for more than a few seconds.
   const pending = trackerJobs.get(chat.id);
   if (pending) await Promise.race([pending.catch(() => {}), new Promise((r) => setTimeout(r, 8000))]);
+  // Same for a world adaptation in progress; without one the world's rules still go in the prompt.
+  const adapting = adaptJobs.get(chat.id);
+  if (adapting) await Promise.race([adapting.catch(() => {}), new Promise((r) => setTimeout(r, 20000))]);
   const idx = chat.messages.indexOf(m);
   const history = mode === 'continue' ? chat.messages.slice(0, idx + 1) : chat.messages.slice(0, idx);
   const base = mode === 'continue' ? msgText(m) : '';
-  const prompt = buildPrompt(promptChat(chat), speaker, { settings: { ...S.settings, persona: personaFor(chat) }, characters: S.chars, books: booksFor(chat), history, mode, extraInstruction, direction });
+  const prompt = buildPrompt(promptChat(chat), castFor(chat).characters[speaker.id] || speaker, { settings: { ...S.settings, persona: castFor(chat).persona }, characters: castFor(chat).characters, books: booksFor(chat), history, mode, extraInstruction, direction });
   if (mode !== 'continue') m.direction = direction; // what this version was asked to do (continuity check uses it)
   S.lastPrompt = { ...prompt, speaker: speaker.name, at: Date.now() };
 
@@ -1859,7 +2102,7 @@ async function generateInto(chat, m, speaker, mode, extraInstruction = '', direc
 // ---------- continuity check ----------
 
 /** The chat as the prompt builders should see it (no tracker notes when the tracker is off). */
-const promptChat = (chat) => (S.settings.tracker.mode === 'off' ? { ...chat, tracker: null } : chat);
+const promptChat = (chat) => ({ ...chat, tracker: S.settings.tracker.mode === 'off' ? null : chat.tracker, worldDef: S.worlds[chat.worldId] || null });
 
 /** Background jobs after a finished reply: continuity check and scene tracker. */
 function afterReply(chat, m) {
@@ -1879,8 +2122,8 @@ async function checkContinuity(chat, m, { quiet = false } = {}) {
   m.check = { text, status: 'running', issues: [] };
   showIfVisible(chat, m);
   try {
-    const messages = buildContinuityCheck(promptChat(chat), speaker, text, {
-      settings: { ...S.settings, persona: personaFor(chat) }, characters: S.chars, books: booksFor(chat),
+    const messages = buildContinuityCheck(promptChat(chat), castFor(chat).characters[speaker.id] || speaker, text, {
+      settings: { ...S.settings, persona: castFor(chat).persona }, characters: castFor(chat).characters, books: booksFor(chat),
       history: chat.messages.slice(0, chat.messages.indexOf(m)), direction: m.direction || '',
     });
     const raw = await generate(conn, helperGen(1000), { messages });
@@ -2022,6 +2265,7 @@ async function addMembers(chat) {
   if (r.allGreetings) r.ids.forEach((id) => { const g = greetingMessage(S.chars[id], personaFor(chat).name); if (g) chat.messages.push(g); });
   await saveChat(chat);
   route();
+  if (chat.worldId) adaptCast(chat);
 }
 
 // ---------- scene tracker view ----------
@@ -2138,9 +2382,13 @@ function viewChatSettings(chat) {
         <option value="manual">Manual — nobody replies until you tap a character</option></select></label>
       <p class="hint">In any mode, tap a character's bubble above the message box to make them speak next. Send an empty message to let the scene continue.</p>
     </section>
-    <section class="panel"><h2>Story &amp; World</h2>
-      <p class="hint">Optional, and only for this chat. Use them to set up things the character cards don't cover.</p>
-      <label><span class="sec-title">🌍 World</span><span class="hint">The setting: places, history, magic or tech, factions, rules of the world. Example: "A kingdom where dragons rule the northern peaks and magic is outlawed."</span><textarea class="input" rows="4" data-bind="world"></textarea></label>
+    <section class="panel"><h2>🌍 World</h2>
+      <label>Set this chat in a world from your library${worldSelectHtml(chat.worldId, 'id="worldSel"')}</label>
+      <div id="worldCast">${worldCastHtml(chat)}</div>
+    </section>
+    <section class="panel"><h2>Story &amp; World notes</h2>
+      <p class="hint">Optional, and only for this chat. Use them to set up things the character cards${chat.worldId ? ' and the world' : ''} don't cover.</p>
+      <label><span class="sec-title">🌍 ${chat.worldId ? 'More world details' : 'World'}</span><span class="hint">The setting: places, history, magic or tech, factions, rules of the world. Example: "A kingdom where dragons rule the northern peaks and magic is outlawed."</span><textarea class="input" rows="4" data-bind="world"></textarea></label>
       <label><span class="sec-title">📖 Story</span><span class="hint">The premise and where the story should head over time. Example: "The princess has been taken by the dragon queen; {{user}} sets out to rescue her."</span><textarea class="input" rows="4" data-bind="story"></textarea></label>
     </section>
     <section class="panel"><div class="row between"><h2>Scene tracker</h2><button class="btn sm" data-act="tracker">Open</button></div>
@@ -2158,6 +2406,12 @@ function viewChatSettings(chat) {
   </main>`;
   const main = $('#main');
   bindFields(main, chat, save);
+  $('#worldSel').addEventListener('change', async (e) => {
+    chat.worldId = e.target.value || null;
+    await saveChat(chat);
+    viewChatSettings(chat);
+    if (chat.worldId) { toast(`Adapting the cast to ${S.worlds[chat.worldId].name}…`); adaptCast(chat); }
+  });
   main.addEventListener('change', (e) => {
     const t = e.target;
     if (t.dataset.mute) { chat.mutedIds = $$('[data-mute]:checked', main).map((x) => x.dataset.mute); save(); }
@@ -2165,6 +2419,8 @@ function viewChatSettings(chat) {
   });
   handleActs({
     persona: async () => { await switchChatPersona(chat); },
+    adView: (el) => viewAdaptation(chat, el.dataset.k),
+    adRedo: (el) => { adaptCast(chat, { force: [el.dataset.k], quiet: false }); setTimeout(() => refreshWorldPanel(chat), 30); },
     tracker: () => go(`/chat/${chat.id}/tracker`),
     add: () => addMembers(chat),
     up: (el) => { const i = +el.dataset.i; [chat.characterIds[i - 1], chat.characterIds[i]] = [chat.characterIds[i], chat.characterIds[i - 1]]; save.flush(); viewChatSettings(chat); },
@@ -2192,6 +2448,7 @@ async function boot() {
   for (const b of await db.all('lorebooks')) S.books[b.id] = b;
   for (const c of await db.all('chats')) S.chats[c.id] = c;
   for (const p of await db.all('personas')) S.personas[p.id] = p;
+  for (const w of await db.all('worlds')) S.worlds[w.id] = w;
   if (!Object.keys(S.personas).length) {
     const lp = S.settings.persona;
     const p = newPersona({ name: lp.name || 'User', description: lp.description || '', avatar: lp.avatar || '' });

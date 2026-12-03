@@ -45,7 +45,16 @@ Everything is stored on the phone. There's no server and no account.
 * Then **Use as first message** (the old one moves to the alternate greetings) or **Add as alternate**.
 * Greetings refer to the player as `{{user}}`, so the card stays reusable.
 
-**Lorebooks**
+**🌍 Worlds** (Worlds tab): a setting several bots can share.
+* Each world has an overview, a list of traits **everyone** in it has (e.g. "horns and a tail"), an optional cover image, and linked lorebooks that are active in every chat set there.
+* Pick a world when starting a chat (or tap "Chat here" on the world, or change it in Chat settings).
+* The Helper AI then writes a version of each character's description that fits the world, and your persona's public description too (this can be switched off per world). It keeps everything that doesn't conflict.
+* The adapted versions are used **only in that chat**: the cards never change.
+* In Chat settings → World you can view, edit or regenerate each adaptation. Edited ones are kept even if the world changes later. Others are refreshed automatically next time you open the chat.
+* Until an adaptation is ready, the world's rules still go into the prompt, so bots conform either way.
+* Worlds export and import as JSON, including their lorebooks.
+
+**Lorebooks** (Worlds tab → Lorebooks)
 * Kinds: standalone books, books embedded in a character, and global books that are active in every chat.
 * Entry settings:
   * keywords (supports `/regex/i`)
@@ -133,6 +142,14 @@ npm install
 npm run serve          # try it in a desktop browser at http://localhost:8080
 npx cap sync android   # copy www/ into the Android project
 npm run android        # open in Android Studio (or: npm run build:apk)
+```
+
+Browser tests (Playwright) use a fake AI server:
+
+```bash
+node tests/mock-server.mjs &      # serves www/ and a fake API on :8765
+node tests/core.e2e.cjs           # core chat features
+node tests/worlds.e2e.cjs         # Worlds
 ```
 
 Desktop browsers block most API calls from a web page (CORS). The Android app sends them through native HTTP, so Chub and other APIs work there.

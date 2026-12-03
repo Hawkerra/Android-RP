@@ -313,3 +313,17 @@ button.pick:active { background: var(--bg3); }
 .icon-btn.tool.imp { font-size: 18px; }
 .input-row { gap: 4px; }
 .rw-out { white-space: pre-wrap; }
+
+/* ---------- worlds ---------- */
+.seg { display: flex; gap: 4px; margin: 12px 12px 0; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.seg button { flex: 1; border: 0; background: none; border-radius: 9px; padding: 8px; font-weight: 600; color: var(--muted); }
+.seg button.on { background: var(--accent); color: var(--accent-fg); }
+.world-ph { aspect-ratio: 3/4; display: grid; place-items: center; font-size: 46px; background: linear-gradient(160deg, #2a3150, #1c1e25); }
+.world-cover { margin: 12px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); background: linear-gradient(160deg, #2a3150, #1c1e25); min-height: 120px; display: grid; place-items: center; color: var(--muted); cursor: pointer; }
+.world-cover img { width: 100%; max-height: 240px; object-fit: cover; display: block; }
+.badge.ok { background: rgb(111 207 151 / .15); color: #8fe0b0; }
+.badge.warn { background: rgb(242 194 123 / .15); color: var(--quote); }
+.badge.err { background: rgb(239 93 108 / .15); color: #ff9aa5; }
+.badge .spin-sm { display: inline-block; vertical-align: -1px; width: 9px; height: 9px; }
+details.orig { margin: 8px 0; }
+.pre { white-space: pre-wrap; background: var(--bg); border-radius: 8px; padding: 8px; margin-top: 6px; max-height: 30dvh; overflow-y: auto; }

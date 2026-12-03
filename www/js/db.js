@@ -1,7 +1,7 @@
 // Tiny IndexedDB wrapper. Every record is keyed by `id`.
 const DB_NAME = 'chatforge';
-const DB_VERSION = 2;
-export const STORES = ['characters', 'lorebooks', 'chats', 'personas', 'kv'];
+const DB_VERSION = 3;
+export const STORES = ['characters', 'lorebooks', 'chats', 'personas', 'worlds', 'kv'];
 
 let dbPromise = null;
 
@@ -143,10 +143,15 @@ export function newEntry(over = {}) {
 export function newChat(over = {}) {
   return {
     id: uid(), title: '', personaId: null, characterIds: [], mutedIds: [], lorebookIds: [], groupMode: 'natural',
-    scenario: '', world: '', story: '', director: { text: '', keep: false }, tracker: null,
+    scenario: '', worldId: null, adaptations: {}, world: '', story: '', director: { text: '', keep: false }, tracker: null,
     authorNote: '', authorNoteDepth: 4, messages: [],
     created: Date.now(), updated: Date.now(), ...over,
   };
+}
+
+/** A setting several bots can share. `everyone` lists traits every character in the world gets. */
+export function newWorld(over = {}) {
+  return { id: uid(), name: 'New World', image: '', overview: '', everyone: '', lorebookIds: [], adaptPersona: true, created: Date.now(), updated: Date.now(), ...over };
 }
 
 export function newPersona(over = {}) {
