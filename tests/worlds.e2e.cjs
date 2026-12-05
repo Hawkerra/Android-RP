@@ -66,6 +66,30 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
     const kael = (await dbGet('characters')).find((c) => c.name === 'Kael');
     if (kael.description !== 'Kael is a human mercenary with a scar.') throw new Error('card was modified');
   });
+  await step('world takes precedence: relative translation in both prompts', async () => {
+    const adapt = JSON.parse(fs.readFileSync(path.join(OUT, 'last-adapt.json'))).messages[0].content;
+    if (!adapt.includes('The world always takes precedence') || !adapt.includes('relative equivalent') || !adapt.includes("must not stay 5'4\"")) throw new Error('adaptation rules missing');
+    const sys = lastReq().messages[0].content;
+    if (!sys.includes('use the in-world equivalent: the same relative standing')) throw new Error('chat prompt lacks precedence rule');
+  });
+  await step('adaptations from the old rules are redone; hand-edited kept', async () => {
+    // Simulate a chat adapted by the previous version: same world and card, but a key from the old rules.
+    await p.evaluate(async (id) => {
+      const { db } = await import('./js/db.js');
+      const c = await db.get('chats', id);
+      for (const [k, a] of Object.entries(c.adaptations)) c.adaptations[k] = { ...a, key: 'oldrules', text: 'OLD ' + k, edited: k.startsWith('persona:') };
+      await db.put('chats', c);
+    }, chatId);
+    await p.reload(); await p.waitForSelector('#input');
+    await p.waitForFunction(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.values(c.adaptations).some((a) => !a.edited && !a.text.startsWith('OLD')); }, chatId, { timeout: 15000, polling: 200 });
+    const c = (await dbGet('chats')).find((x) => x.id === chatId);
+    const persona = Object.entries(c.adaptations).find(([k]) => k.startsWith('persona:'))[1];
+    if (!persona.text.startsWith('OLD')) throw new Error('hand-edited adaptation was replaced');
+    // put the persona one back to a normal, current state for the next steps
+    await p.evaluate(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); for (const k of Object.keys(c.adaptations)) if (k.startsWith('persona:')) delete c.adaptations[k]; await db.put('chats', c); }, chatId);
+    await p.reload(); await p.waitForSelector('#input');
+    await p.waitForFunction(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.keys(c.adaptations).length === 2; }, chatId, { timeout: 15000, polling: 200 });
+  });
   await step('chat settings: view, edit, regenerate', async () => {
     await go(`/chat/${chatId}/settings`); await p.waitForSelector('#worldCast .badge.ok');
     await shot('worlds-chat-settings');

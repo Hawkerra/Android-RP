@@ -48,7 +48,8 @@ Everything is stored on the phone. There's no server and no account.
 **🌍 Worlds** (Worlds tab): a setting several bots can share.
 * Each world has an overview, a list of traits **everyone** in it has (e.g. "horns and a tail"), an optional cover image, and linked lorebooks that are active in every chat set there.
 * Pick a world when starting a chat (or tap "Chat here" on the world, or change it in Chat settings).
-* The Helper AI then writes a version of each character's description that fits the world, and your persona's public description too (this can be switched off per world). It keeps everything that doesn't conflict.
+* The Helper AI then writes a version of each character's description that fits the world, and your persona's public description too (this can be switched off per world).
+* **The world always wins.** Card details that conflict with it are translated to their relative equivalent: the same standing by the world's norms, not the same number. A 5'4" character in a world where everyone is under six inches tall becomes a little short *for that world* (about 5 inches), not a giant. Everything that doesn't conflict is kept.
 * The adapted versions are used **only in that chat**: the cards never change.
 * In Chat settings → World you can view, edit or regenerate each adaptation. Edited ones are kept even if the world changes later. Others are refreshed automatically next time you open the chat.
 * Until an adaptation is ready, the world's rules still go into the prompt, so bots conform either way.

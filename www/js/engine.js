@@ -100,7 +100,7 @@ function storyWorldBlocks(chat, M) {
   const out = [];
   const w = chat.worldDef; // a World from the library, attached by the app
   if (w) {
-    const lines = [`This story takes place in the world of ${w.name}. Everything here is true in this story. Where a character sheet conflicts with it, the world takes precedence.`];
+    const lines = [`This story takes place in the world of ${w.name}. Everything here is true in this story and takes precedence over the character sheets. Where a sheet conflicts with the world, use the in-world equivalent: the same relative standing by this world's norms, not the sheet's literal figure. For example, a character the sheet calls a little short is a little short for this world, whatever this world's heights are.`];
     if (w.overview?.trim()) lines.push(w.overview.trim());
     if (w.everyone?.trim()) lines.push(`Everyone in this world, including {{user}} and every character, has these traits, even if their own description doesn't mention them:\n${M(w.everyone.trim())}`);
     out.push(`<world name="${w.name}">\n${M(lines.join('\n\n'))}\n</world>`);
@@ -660,9 +660,10 @@ export function cleanRewrite(raw, original) {
 export const WORLD_ADAPT_PROMPT = `You adapt a roleplay character's description so the character belongs in a particular world.
 
 Rules:
-- Keep everything about the character that does not conflict with the world: personality, history, relationships, appearance, voice. Keep the original wording wherever you can.
+- The world always takes precedence. Wherever the description conflicts with the world, the world wins, and no detail that contradicts the world may survive.
 - Give the character every trait the world says everyone has (for example physical features), worked naturally into the description as part of who they are.
-- Where a detail conflicts with the world's setting (technology, species, places, institutions), change it to the closest equivalent that fits the world.
+- Translate each conflicting detail to its relative equivalent in this world: keep where the character stands compared with others, not the original number or word. This covers physical details (height, size, build, age, lifespan, strength, senses) as much as setting details (technology, species, places, institutions, money, customs). Example: in a world where everyone is under six inches tall, a character described as 5'4" (a little short for a human) becomes a little short by this world's standards, about 5 inches; they must not stay 5'4", which would make them a giant here. Likewise a tall character stays tall for this world, and an old one stays old by its lifespans.
+- Keep everything that does not conflict: personality, history, relationships, voice, and the relative look of the character. Keep the original wording wherever you can.
 - Do not invent new backstory beyond what the changes need. Keep any {{char}} and {{user}} placeholders as they are.
 - Output only the adapted description: no title, no notes, no commentary.`;
 
@@ -676,8 +677,11 @@ export function buildWorldAdaptation(world, name, description, isPlayer = false)
 }
 
 /** Short fingerprint of what an adaptation was made from, to spot when the world or card changed since. */
+// Bump when WORLD_ADAPT_PROMPT changes meaningfully, so adaptations made under old rules are redone.
+const ADAPT_RULES_VERSION = 2;
+
 export function adaptationKey(world, description) {
-  const s = [world.overview || '', world.everyone || '', description || ''].join('\u0001');
+  const s = [ADAPT_RULES_VERSION, world.overview || '', world.everyone || '', description || ''].join('\u0001');
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0).toString(36);
