@@ -11,6 +11,15 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
   const p = await (await b.newContext({ viewport: { width: 400, height: 820 }, deviceScaleFactor: 2 })).newPage();
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   let failed = 0;
+  // Polls an async condition evaluated in the page (page.waitForFunction doesn't await async conditions).
+  const until = async (fn, arg, timeout = 15000) => {
+    const end = Date.now() + timeout;
+    for (;;) {
+      if (await p.evaluate(fn, arg)) return;
+      if (Date.now() > end) throw new Error('timed out waiting for: ' + fn.toString().slice(0, 120));
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  };
   const step = async (name, fn) => {
     try { await fn(); console.log('OK  ', name); } catch (e) { failed++; console.log('FAIL', name, '-', e.message.split('\n')[0]); await p.screenshot({ path: path.join(OUT, `fail-${name.replace(/\W+/g, '_')}.png`) }); }
   };
@@ -24,6 +33,12 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
   await step('setup + story under way', async () => {
     await p.fill('[data-cbind=baseUrl]', 'http://localhost:8765/v1'); await p.selectOption('[data-cbind=provider]', 'openai');
     await p.selectOption('[data-bind="continuity.mode"]', 'off'); await p.selectOption('[data-bind="tracker.mode"]', 'off'); await p.waitForTimeout(400);
+    // A Helper AI connection that can't answer: rewriting characters must go to the main connection instead.
+    await p.click('[data-act=addConn]'); await p.waitForTimeout(300);
+    const helper = p.locator('.conn').last();
+    await helper.locator('[data-cbind=name]').fill('Dead helper'); await helper.locator('[data-cbind=baseUrl]').fill('http://localhost:9/v1'); await p.waitForTimeout(400);
+    await go('/chats'); await go('/settings'); await p.waitForSelector('[data-bind="helper.connectionId"]');
+    await p.selectOption('[data-bind="helper.connectionId"]', { label: 'Dead helper' }); await p.waitForTimeout(400);
     await mkChar('Aria', 'Aria is a scout.');
     await mkChar('Bram', "Bram is a gruff blacksmith. {{user}} is Bram's younger brother.", '{{user}} comes home after years away.');
     bramId = (await p.evaluate(() => location.hash)).split('/')[2];
@@ -72,16 +87,20 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
     if (!c.fits[bramId].keep.includes("You are Bram's younger brother")) throw new Error('keep not stored');
   });
   await step('world adaptation builds on the fitted version', async () => {
+    await p.evaluate(() => fetch('/__reset'));
     await go('/worlds'); await p.click('.fab'); await p.fill('[data-bind=name]', 'Ashlands'); await p.fill('[data-bind=everyone]', 'grey skin'); await p.waitForTimeout(500);
     await go(`/chat/${chatId}/settings`); await p.selectOption('#worldSel', { label: 'Ashlands' });
-    await p.waitForFunction(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.keys(c.adaptations || {}).length >= 2; }, chatId, { timeout: 15000, polling: 200 });
+    await until(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.keys(c.adaptations || {}).length >= 2; }, chatId);
     const c = await chat(chatId);
+    if (!c.adaptations[bramId]) throw new Error('no adaptation for Bram: ' + JSON.stringify(Object.fromEntries(Object.entries(c.adaptations).map(([k, v]) => [k, v.text.slice(0, 50)]))) + ' cast=' + JSON.stringify(c.characterIds) + ' bram=' + bramId);
     if (c.adaptations[bramId].text !== "Bram is a gruff blacksmith. {{user}} is Bram's younger brother. [ADAPTED: grey skin]") throw new Error('adaptation not built on fit: ' + c.adaptations[bramId].text);
+    const { peak } = await p.evaluate(() => fetch('/__stats').then((r) => r.json()));
+    if (peak.adapt !== 1) throw new Error(`adaptations ran in parallel (peak ${peak.adapt})`);
   });
   await step('remove fit returns to the card', async () => {
     await p.selectOption('#worldSel', ''); await p.waitForTimeout(300);
     await p.click(`[data-act=fit][data-id="${bramId}"]`); await p.click('.menu-item >> text=Remove fit');
-    await p.waitForFunction(async ([id, b]) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return !c.fits[b]; }, [chatId, bramId], { polling: 200 });
+    await until(async ([id, b]) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return !c.fits[b]; }, [chatId, bramId]);
     await go('/chat/' + chatId); await p.waitForSelector('.speakers'); await p.click('.speaker >> text=Bram'); await p.waitForFunction(() => document.querySelectorAll('.msg.char').length >= 4); await idle();
     if (!lastOf('req').messages[0].content.includes('comes home after years away')) throw new Error('card not back in use');
   });

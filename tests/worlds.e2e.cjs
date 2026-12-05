@@ -13,6 +13,15 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
   const p = await (await b.newContext({ viewport: { width: 400, height: 820 }, deviceScaleFactor: 2 })).newPage();
   const errs = []; p.on('pageerror', (e) => errs.push(e.message));
   let failed = 0;
+  // Polls an async condition evaluated in the page (page.waitForFunction doesn't await async conditions).
+  const until = async (fn, arg, timeout = 15000) => {
+    const end = Date.now() + timeout;
+    for (;;) {
+      if (await p.evaluate(fn, arg)) return;
+      if (Date.now() > end) throw new Error('timed out waiting for: ' + fn.toString().slice(0, 120));
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  };
   const step = async (name, fn) => {
     try { await fn(); console.log('OK  ', name); } catch (e) { failed++; console.log('FAIL', name, '-', e.message.split('\n')[0]); await p.screenshot({ path: path.join(OUT, `fail-${name.replace(/\W+/g, '_')}.png`) }); }
   };
@@ -54,7 +63,7 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
     await p.click('.sheet [data-x="1"]'); await p.waitForSelector('#input');
     chatId = (await p.evaluate(() => location.hash)).split('/')[2];
     if (!(await p.textContent('.top .title small')).includes('Hornlands')) throw new Error('header lacks world');
-    await p.waitForFunction(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.keys(c.adaptations || {}).length === 2; }, chatId, { timeout: 15000, polling: 200 });
+    await until(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.keys(c.adaptations || {}).length === 2; }, chatId);
   });
   await step('prompt uses world + adapted descriptions; cards untouched', async () => {
     await p.fill('#input', 'hello'); await p.click('#sendBtn'); await p.waitForSelector('.msg.char >> text=Hello from'); await idle();
@@ -81,14 +90,14 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
       await db.put('chats', c);
     }, chatId);
     await p.reload(); await p.waitForSelector('#input');
-    await p.waitForFunction(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.values(c.adaptations).some((a) => !a.edited && !a.text.startsWith('OLD')); }, chatId, { timeout: 15000, polling: 200 });
+    await until(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.values(c.adaptations).some((a) => !a.edited && !a.text.startsWith('OLD')); }, chatId);
     const c = (await dbGet('chats')).find((x) => x.id === chatId);
     const persona = Object.entries(c.adaptations).find(([k]) => k.startsWith('persona:'))[1];
     if (!persona.text.startsWith('OLD')) throw new Error('hand-edited adaptation was replaced');
     // put the persona one back to a normal, current state for the next steps
     await p.evaluate(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); for (const k of Object.keys(c.adaptations)) if (k.startsWith('persona:')) delete c.adaptations[k]; await db.put('chats', c); }, chatId);
     await p.reload(); await p.waitForSelector('#input');
-    await p.waitForFunction(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.keys(c.adaptations).length === 2; }, chatId, { timeout: 15000, polling: 200 });
+    await until(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.keys(c.adaptations).length === 2; }, chatId);
   });
   await step('chat settings: view, edit, regenerate', async () => {
     await go(`/chat/${chatId}/settings`); await p.waitForSelector('#worldCast .badge.ok');
@@ -97,7 +106,7 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
     await p.fill('.sheet [data-ad]', 'Kael is a horned, tailed mercenary.'); await p.click('.sheet [data-x="1"]');
     await p.waitForSelector('#worldCast .badge >> text=edited');
     await p.click('#worldCast [data-act=adRedo] >> nth=0');
-    await p.waitForFunction(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.values(c.adaptations).every((a) => !a.edited); }, chatId, { timeout: 15000, polling: 200 });
+    await until(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.values(c.adaptations).every((a) => !a.edited); }, chatId);
   });
   await step('changing the world re-adapts on next open (edited ones kept)', async () => {
     await p.click('#worldCast [data-act=adView] >> nth=1'); await p.fill('.sheet [data-ad]', 'Ash, hand-written.'); await p.click('.sheet [data-x="1"]'); await p.waitForTimeout(300);
@@ -105,7 +114,7 @@ const CHROME = fs.existsSync('/opt/pw-browsers/chromium-1243/chrome-linux64/chro
     const wid = (await dbGet('worlds'))[0].id;
     await go('/world/' + wid); await p.fill('[data-bind=everyone]', 'glowing eyes'); await p.waitForTimeout(600);
     await go('/chat/' + chatId); await p.waitForSelector('#input');
-    await p.waitForFunction(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.values(c.adaptations).some((a) => a.text.includes('glowing eyes')); }, chatId, { timeout: 15000, polling: 200 });
+    await until(async (id) => { const { db } = await import('./js/db.js'); const c = await db.get('chats', id); return Object.values(c.adaptations).some((a) => a.text.includes('glowing eyes')); }, chatId);
     const c = (await dbGet('chats')).find((x) => x.id === chatId);
     const texts = Object.values(c.adaptations).map((a) => a.text);
     if (!texts.includes('Ash, hand-written.')) throw new Error('edited adaptation overwritten');

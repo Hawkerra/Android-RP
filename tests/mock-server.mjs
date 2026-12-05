@@ -43,7 +43,13 @@ function reply(j) {
   return ['req', `*nods* "Hello from ${who}". Turn ${j.messages.length}.`];
 }
 
+// Peak number of requests of each kind in flight at once (GET /__stats), to catch parallel calls.
+const inFlight = {};
+const peak = {};
+
 http.createServer((req, res) => {
+  if (req.url === '/__stats') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ peak })); }
+  if (req.url === '/__reset') { for (const k of Object.keys(peak)) delete peak[k]; return res.end('ok'); }
   if (req.url.startsWith('/v1/models')) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ data: [{ id: 'mock-a' }, { id: 'mock-b' }] })); }
   if (req.url.startsWith('/v1/chat/completions')) {
     let b = '';
@@ -53,7 +59,13 @@ http.createServer((req, res) => {
       const [kind, text] = reply(j);
       fs.writeFileSync(path.join(out, `last-${kind}.json`), JSON.stringify(j, null, 2));
       fs.appendFileSync(path.join(out, 'requests.log'), kind + '\n');
-      if (!j.stream) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ choices: [{ message: { content: text } }] })); }
+      inFlight[kind] = (inFlight[kind] || 0) + 1;
+      peak[kind] = Math.max(peak[kind] || 0, inFlight[kind]);
+      res.on('close', () => { inFlight[kind]--; });
+      if (!j.stream) {
+        // a short delay so overlapping requests would actually overlap
+        return setTimeout(() => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ choices: [{ message: { content: text } }] })); }, 150);
+      }
       res.setHeader('content-type', 'text/event-stream');
       const parts = text.match(/.{1,8}/gs) || [];
       let i = 0;

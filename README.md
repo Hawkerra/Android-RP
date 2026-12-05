@@ -46,7 +46,7 @@ Everything is stored on the phone. There's no server and no account.
 * Greetings refer to the player as `{{user}}`, so the card stays reusable.
 
 **🧩 Fit to story** (adding a character to a chat that's under way, or Chat settings → a character → Fit to story…): fits a card into the story so far without its assumptions.
-* The Helper AI reads the card and lists everything it defines about you (your role, name, relationship to the character, shared history). That's all removed unless you tick it to keep, or the story already establishes it. If the card says you're old friends and the story doesn't, you're strangers.
+* Your main chat model reads the card and lists everything it defines about you (your role, name, relationship to the character, shared history). That's all removed unless you tick it to keep, or the story already establishes it. If the card says you're old friends and the story doesn't, you're strangers.
 * It also lists **setting details that clash with the story**, like a fantasy princess joining a modern-day chat. Under each one, either describe how it should change ("her kingdom is her family's tech company") and the AI rewrites it, leave it empty for the AI to decide, or tick **Keep it as is**.
 * Review and edit the result before saving. It's used only in that chat; the card never changes. View, refit (your choices are remembered) or remove it any time.
 * A character who hasn't spoken yet in a story that's under way is told to enter the scene naturally, without assuming shared history.
@@ -55,7 +55,7 @@ Everything is stored on the phone. There's no server and no account.
 **🌍 Worlds** (Worlds tab): a setting several bots can share.
 * Each world has an overview, a list of traits **everyone** in it has (e.g. "horns and a tail"), an optional cover image, and linked lorebooks that are active in every chat set there.
 * Pick a world when starting a chat (or tap "Chat here" on the world, or change it in Chat settings).
-* The Helper AI then writes a version of each character's description that fits the world, and your persona's public description too (this can be switched off per world).
+* Your main chat model then writes a version of each character's description that fits the world, one character at a time, and your persona's public description too (this can be switched off per world).
 * **The world always wins.** Card details that conflict with it are translated to their relative equivalent: the same standing by the world's norms, not the same number. A 5'4" character in a world where everyone is under six inches tall becomes a little short *for that world* (about 5 inches), not a giant. Everything that doesn't conflict is kept.
 * The adapted versions are used **only in that chat**: the cards never change.
 * In Chat settings → World you can view, edit or regenerate each adaptation. Edited ones are kept even if the world changes later. Others are refreshed automatically next time you open the chat.
@@ -135,7 +135,7 @@ The bot is sent the current scene, plus the notes that matter right now: pinned 
 * Settings → Continuity check (the check uses the **Helper AI** connection, see below):
   * run it automatically, only on demand (message menu → Check continuity), or never
 
-**Helper AI** (Settings): the connection and model for background jobs: continuity checks, the scene tracker and persona splitting. A cheaper or faster model works well.
+**Helper AI** (Settings): the connection and model for background jobs: continuity checks, the scene tracker and persona splitting. A cheaper or faster model works well. Rewriting characters (Fit to story, World adaptations) always uses your main chat connection.
 
 **Macros:** `{{char}}`, `{{user}}`, `{{members}}`, `{{time}}`, `{{date}}`, `{{random:a,b,c}}`, `{{roll:2d6}}`. In a character's **System prompt override** or **Post-history instructions**, `{{original}}` inserts the global prompt from Settings, as in SillyTavern.
 

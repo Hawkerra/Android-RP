@@ -912,7 +912,7 @@ function storyContext(chat, excludeId) {
 async function fitToStory(chat, charId) {
   const c = S.chars[charId];
   if (!c) return;
-  const conn = helperConn();
+  const conn = activeConn(); // rewriting a character is real writing: use the main RP model;
   if (!conn?.baseUrl) return toast('Set up an API connection in Settings first');
   let claims = null;
   let conflicts = [];
@@ -1075,7 +1075,7 @@ const adaptJobs = new Map(); // chat id -> running adaptation batch
 async function adaptCast(chat, { force = [], quiet = true } = {}) {
   const world = S.worlds[chat.worldId];
   if (!world) return;
-  const conn = helperConn();
+  const conn = activeConn(); // rewriting a character is real writing: use the main RP model;
   if (!conn?.baseUrl) { if (!quiet) toast('Set up an API connection in Settings first'); return; }
   if (adaptJobs.has(chat.id)) await adaptJobs.get(chat.id);
   chat.adaptations ||= {};
@@ -1088,9 +1088,10 @@ async function adaptCast(chat, { force = [], quiet = true } = {}) {
   if (!todo.length) return;
   S.adaptRunning ||= new Set();
   S.adaptErrors ||= {};
-  const job = Promise.all(todo.map(async (t) => {
-    S.adaptRunning.add(chat.id + t.key);
-    refreshWorldPanel(chat);
+  // One at a time: providers with a concurrent-request limit (e.g. Featherless) refuse parallel calls.
+  todo.forEach((t) => S.adaptRunning.add(chat.id + t.key));
+  refreshWorldPanel(chat);
+  const job = (async () => { for (const t of todo) {
     try {
       const raw = await generate(conn, helperGen(Math.max(600, estimateTokens(t.description) * 2 + 200)), { messages: buildWorldAdaptation(world, t.name, t.description, t.isPlayer) });
       const text = cleanAdaptation(raw);
@@ -1101,8 +1102,9 @@ async function adaptCast(chat, { force = [], quiet = true } = {}) {
       S.adaptErrors[chat.id + t.key] = e instanceof TypeError ? "couldn't reach the API" : e.message;
     } finally {
       S.adaptRunning.delete(chat.id + t.key);
+      refreshWorldPanel(chat);
     }
-  })).then(async () => {
+  } })().then(async () => {
     await saveChat(chat);
     const failed = todo.filter((t) => S.adaptErrors[chat.id + t.key]);
     if (failed.length && !quiet) toast(`Couldn't adapt ${failed.map((t) => t.name).join(', ')} to the world`, 5000);
