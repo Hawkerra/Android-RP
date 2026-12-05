@@ -45,6 +45,13 @@ Everything is stored on the phone. There's no server and no account.
 * Then **Use as first message** (the old one moves to the alternate greetings) or **Add as alternate**.
 * Greetings refer to the player as `{{user}}`, so the card stays reusable.
 
+**🧩 Fit to story** (adding a character to a chat that's under way, or Chat settings → a character → Fit to story…): fits a card into the story so far without its assumptions.
+* The Helper AI reads the card and lists everything it defines about you (your role, name, relationship to the character, shared history). That's all removed unless you tick it to keep, or the story already establishes it. If the card says you're old friends and the story doesn't, you're strangers.
+* It also lists **setting details that clash with the story**, like a fantasy princess joining a modern-day chat. Under each one, either describe how it should change ("her kingdom is her family's tech company") and the AI rewrites it, leave it empty for the AI to decide, or tick **Keep it as is**.
+* Review and edit the result before saving. It's used only in that chat; the card never changes. View, refit (your choices are remembered) or remove it any time.
+* A character who hasn't spoken yet in a story that's under way is told to enter the scene naturally, without assuming shared history.
+* In a chat set in a World, the world adaptation is built on top of the fitted version.
+
 **🌍 Worlds** (Worlds tab): a setting several bots can share.
 * Each world has an overview, a list of traits **everyone** in it has (e.g. "horns and a tail"), an optional cover image, and linked lorebooks that are active in every chat set there.
 * Pick a world when starting a chat (or tap "Chat here" on the world, or change it in Chat settings).
@@ -151,6 +158,7 @@ Browser tests (Playwright) use a fake AI server:
 node tests/mock-server.mjs &      # serves www/ and a fake API on :8765
 node tests/core.e2e.cjs           # core chat features
 node tests/worlds.e2e.cjs         # Worlds
+node tests/fit.e2e.cjs            # Fit to story
 ```
 
 Desktop browsers block most API calls from a web page (CORS). The Android app sends them through native HTTP, so Chub and other APIs work there.

@@ -228,6 +228,10 @@ export function buildPrompt(chat, speaker, { settings, characters, books, histor
   if (mode === 'continue') tail.push('[Continue ' + speaker.name + "'s last message from exactly where it stopped. Do not repeat it.]");
   if (extraInstruction && !special) tail.push(extraInstruction);
   if (direction && !special) tail.push(`[Director's note for this reply: ${M(direction)}\nMake this happen in this reply, naturally and in character, as part of the story. Never mention the note itself.]`);
+  // A character who hasn't spoken yet in a story that's already going (added mid-chat, no greeting).
+  if (mode === 'reply' && history.some((m) => msgText(m).trim()) && !history.some((m) => m.charId === speaker.id)) {
+    tail.push(`[This is ${speaker.name}'s first appearance in this story. Bring ${speaker.name} into the current scene naturally. Don't assume any shared history with ${userName} or the others beyond what the story has established.]`);
+  }
   if (isGroup && !writingAsUser) tail.push(`[Write the next reply only as ${speaker.name}.]`);
 
   // --- History within the context budget ---
@@ -690,4 +694,92 @@ export function adaptationKey(world, description) {
 /** Tidies a model's adapted description (code fences, a leading label it added). */
 export function cleanAdaptation(raw) {
   return String(raw).replace(/```[a-z]*\n?|```/gi, '').replace(/^\s*(adapted description|description)\s*:\s*/i, '').trim();
+}
+
+// ---------- Fit a card to an ongoing story ----------
+
+const cardText = (c) => [
+  `Name: ${c.name}`,
+  c.description && `Description:\n${c.description}`,
+  c.personality && `Personality:\n${c.personality}`,
+  c.scenario && `Scenario:\n${c.scenario}`,
+].filter(Boolean).join('\n\n');
+
+export const FIT_ANALYZE_PROMPT = `You read a roleplay character card that is about to join a story already under way, and find two kinds of problems.
+
+1. "claims": everything the card defines or assumes about {{user}}, the human player's character. Cards often address the player as "you" or "{{user}}". Look for {{user}}'s name, gender, species, age, appearance, job or role; their relationship to {{char}} (family, partner, master, rival…); shared history; feelings {{user}} supposedly has; things {{user}} did, owns or is about to do; the situation {{user}} is placed in. Do not list things that are only about {{char}}.
+
+2. "conflicts": details of {{char}}'s own setting that clash with the STORY SO FAR: where they come from or live, their era, technology, magic, species, titles, institutions, the world they belong to. For example, a princess of a fantasy kingdom joining a modern-day story. Only list real clashes, not details that fit. For each, suggest briefly how it could be adapted to fit the story.
+
+Respond with JSON only:
+{"claims":[{"summary":"short plain description, e.g. You are Kael's younger brother","quote":"the exact words from the card"}],
+ "conflicts":[{"summary":"what clashes and why, e.g. She rules the fantasy kingdom of Eldoria, but the story is set in modern-day Seattle","quote":"the exact words from the card","suggestion":"a short idea for adapting it"}]}
+Use empty lists when there is nothing to report.`;
+
+const storySections = (story) => [
+  ['What the story has established about {{user}}', story.user],
+  ['World', story.world],
+  ['Story premise', story.storyNotes],
+  ['Scenario', story.scenario],
+  ['Current scene', story.scene],
+  ['Other characters in the story', story.cast],
+  ['Recent story (oldest first)', story.log],
+].filter(([, v]) => v && String(v).trim()).map(([k, v]) => `### ${k}\n${v}`).join('\n\n');
+
+export function buildFitAnalysis(card, story = {}) {
+  return [
+    { role: 'system', content: FIT_ANALYZE_PROMPT },
+    { role: 'user', content: `## STORY SO FAR\n\n${storySections(story) || '(The story has barely begun.)'}\n\n## CHARACTER CARD\n\n${cardText(card)}\n\nList the claims about {{user}} and the setting conflicts, as JSON.` },
+  ];
+}
+
+/** Returns { claims: [{summary, quote}], conflicts: [{summary, quote, suggestion}] }. */
+export function parseFitAnalysis(raw) {
+  const cleaned = String(raw).replace(/```(?:json)?/gi, '');
+  const a = cleaned.indexOf('{');
+  const b = cleaned.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error("The model didn't return JSON");
+  const j = JSON.parse(cleaned.slice(a, b + 1));
+  const list = (v) => (Array.isArray(v) ? v : []).filter((c) => c && typeof c.summary === 'string' && c.summary.trim());
+  return {
+    claims: list(j.claims).map((c) => ({ summary: c.summary.trim(), quote: String(c.quote || '').trim() })),
+    conflicts: list(j.conflicts).map((c) => ({ summary: c.summary.trim(), quote: String(c.quote || '').trim(), suggestion: String(c.suggestion || '').trim() })),
+  };
+}
+
+export const FIT_PROMPT = `You rewrite a roleplay character so they can join a story that is already under way, without the card's assumptions about the player.
+
+{{user}} is the human player's character. The STORY SO FAR is the truth about who {{user}} is.
+
+Rules:
+- Keep the character themself intact: name, personality, appearance, abilities, voice, quirks, and history that doesn't involve {{user}}. Keep the original wording wherever you can.
+- Remove everything that defines {{user}} (identity, role, relationship to {{char}}, shared history, feelings, things {{user}} did) unless it is on the KEEP list or the story so far already establishes it. Kept items stay exactly as written.
+- If the card's relationship with {{user}} isn't part of the story, they have no prior relationship: they are strangers, unless the story says otherwise.
+- SETTING DETAILS lists details of the card's own setting that clash with the story, each with the player's decision: keep it exactly as written, change it as the player describes, or adapt it yourself so it fits the story. Follow those decisions exactly.
+- Anything else in the card's setting or situation that contradicts the story so far (where they are, what's happening, the world), adjust so they fit. Don't invent backstory beyond what that needs.
+- Write about {{user}} only as {{user}}, never with a name or details the story hasn't given.
+
+Respond with JSON only:
+{"description":"the rewritten description","personality":"the rewritten personality summary, or \\"\\" if the card had none","scenario":"one or two sentences on how {{char}} fits into the current story, or \\"\\""}`;
+
+/**
+ * Messages for fitting `card` into a chat. `story` is an object of plain-text context:
+ * { user, world, storyNotes, scenario, scene, cast, log }; `keep` is a list of things to keep as written.
+ */
+export function buildStoryFit(card, story, keep, settings = []) {
+  const decide = (s) => (s.keep ? 'KEEP exactly as written' : s.note ? `CHANGE as the player describes: ${s.note}` : 'ADAPT so it fits the story (your choice)');
+  return [
+    { role: 'system', content: FIT_PROMPT },
+    { role: 'user', content: `## STORY SO FAR\n\n${storySections(story) || '(The story has barely begun.)'}\n\n## KEEP (leave exactly as written)\n\n${keep.length ? keep.map((k) => `- ${k}`).join('\n') : '(nothing)'}\n\n## SETTING DETAILS\n\n${settings.length ? settings.map((s) => `- ${s.summary}${s.quote ? ` (card: "${s.quote}")` : ''}\n  → ${decide(s)}`).join('\n') : '(none flagged)'}\n\n## CHARACTER CARD\n\n${cardText(card)}\n\nRewrite the character as JSON.` },
+  ];
+}
+
+export function parseStoryFit(raw) {
+  const cleaned = String(raw).replace(/```(?:json)?/gi, '');
+  const a = cleaned.indexOf('{');
+  const b = cleaned.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error("The model didn't return JSON");
+  const j = JSON.parse(cleaned.slice(a, b + 1));
+  if (typeof j.description !== 'string' || !j.description.trim()) throw new Error('The model returned no description');
+  return { description: j.description.trim(), personality: String(j.personality || '').trim(), scenario: String(j.scenario || '').trim() };
 }

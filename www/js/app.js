@@ -12,6 +12,7 @@ import {
   buildContinuityCheck, parseContinuity, locateQuote, PERSONA_SPLIT_PROMPT, parsePersonaSplit,
   emptyTracker, buildTrackerUpdate, parseTrackerUpdate, mergeTracker, openingInstruction,
   impersonateInstruction, rewriteInstruction, cleanRewrite, buildWorldAdaptation, adaptationKey, cleanAdaptation,
+  buildFitAnalysis, parseFitAnalysis, buildStoryFit, parseStoryFit, trackerBlock,
 } from './engine.js';
 import { saveFile, onBack, isNative } from './native.js';
 import {
@@ -868,6 +869,165 @@ function pickPersona(title, currentId = null, allowDefault = false) {
   });
 }
 
+// ---------- fit a character to the story ----------
+
+/** The card as this chat uses it: the story-fitted version if there is one. */
+function fittedChar(chat, c) {
+  const f = chat.fits?.[c?.id];
+  return f ? { ...c, description: f.description, personality: f.personality, scenario: f.scenario } : c;
+}
+
+/** Plain-text summary of the story so far, for fitting a card into it. */
+function storyContext(chat, excludeId) {
+  const pc = promptChat(chat);
+  const persona = castFor(chat).persona;
+  const others = chat.characterIds.filter((id) => id !== excludeId).map((id) => S.chars[id]?.name).filter(Boolean);
+  const w = pc.worldDef;
+  const nameOf = (m) => (m.role === 'user' ? persona.name : m.role === 'narrator' ? 'Narrator' : m.name || S.chars[m.charId]?.name || 'Character');
+  const lines = [];
+  let budget = 3500;
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    const t = msgText(chat.messages[i]).trim();
+    if (!t) continue;
+    const line = `${nameOf(chat.messages[i])}: ${t}`;
+    budget -= estimateTokens(line);
+    if (budget < 0) { lines.unshift('[…earlier messages omitted…]'); break; }
+    lines.unshift(line);
+  }
+  return {
+    user: `{{user}} is called ${persona.name}.${persona.description ? `\n${persona.description}` : ''}`,
+    world: [w && `${w.name}: ${w.overview || ''}${w.everyone ? `\nEveryone in this world: ${w.everyone}` : ''}`, chat.world].filter(Boolean).join('\n\n'),
+    storyNotes: chat.story,
+    scenario: chat.scenario,
+    scene: trackerBlock(pc, chat.messages).replace(/<\/?scene_notes>/g, '').trim(),
+    cast: others.join(', '),
+    log: lines.join('\n\n'),
+  };
+}
+
+/**
+ * Lets the player fit a character to this chat's story: the helper model lists what the card says
+ * about {{user}}, the player ticks what to keep, then the character is rewritten for this chat only.
+ */
+async function fitToStory(chat, charId) {
+  const c = S.chars[charId];
+  if (!c) return;
+  const conn = helperConn();
+  if (!conn?.baseUrl) return toast('Set up an API connection in Settings first');
+  let claims = null;
+  let conflicts = [];
+  let result = null;
+  const prev = chat.fits?.[charId];
+  await sheet(`<h3>Fit ${esc(c.name)} to this story</h3><div data-body><p class="muted"><span class="spin-sm"></span> Reading the card for anything that assumes who you are or clashes with the story…</p></div>`,
+  async (el, close) => {
+    const body = el.querySelector('[data-body]');
+    const step1 = () => {
+      body.innerHTML = `${claims.length
+        ? `<p class="hint">This card defines you in these ways. They'll be removed unless the story already says so. Tick any to keep as written:</p>
+           ${claims.map((cl, i) => `<label class="check claim"><input type="checkbox" data-keep="${i}" ${prev?.keep?.includes(cl.summary) ? 'checked' : ''}><span>${esc(cl.summary)}${cl.quote ? `<br><span class="muted small">“${esc(cl.quote.slice(0, 160))}”</span>` : ''}</span></label>`).join('')}`
+        : '<p class="hint">This card doesn\'t say anything about who you are. It will still be fitted to the story\'s situation.</p>'}
+        ${conflicts.length ? `<p class="hint fit-h">These parts of ${esc(c.name)}'s setting clash with the story. Say how each should change, or keep it as is. Leave the box empty to let the AI decide.</p>
+          ${conflicts.map((cf, i) => {
+            const was = prev?.settings?.find((x) => x.summary === cf.summary);
+            return `<div class="conflict"><b>${esc(cf.summary)}</b>${cf.quote ? `<br><span class="muted small">“${esc(cf.quote.slice(0, 160))}”</span>` : ''}
+              <textarea class="input" rows="2" data-cnote="${i}" placeholder="${esc(cf.suggestion ? `e.g. ${cf.suggestion}` : 'How should this change?')}" ${was?.keep ? 'disabled' : ''}>${esc(was?.note || '')}</textarea>
+              <label class="check small"><input type="checkbox" data-ckeep="${i}" ${was?.keep ? 'checked' : ''}> Keep it as is</label></div>`;
+          }).join('')}` : ''}
+        <label>Anything else to keep exactly as written <span class="hint">Optional, one per line.</span><textarea class="input" rows="2" data-extra>${esc((prev?.keep || []).filter((k) => !claims.some((cl) => cl.summary === k)).join('\n'))}</textarea></label>
+        <div class="row wrap end"><button class="btn ghost" data-x="asis">Use card as-is</button><button class="btn primary" data-x="fit">Fit to story</button></div>`;
+    };
+    const step2 = () => {
+      body.innerHTML = `<p class="hint">${esc(c.name)} for this chat. Edit anything before saving. The card itself won't change.</p>
+        <label>Description<textarea class="input" rows="9" data-d>${esc(result.description)}</textarea></label>
+        <label>Personality<textarea class="input" rows="2" data-p>${esc(result.personality)}</textarea></label>
+        <label>How they fit into the story<textarea class="input" rows="2" data-s>${esc(result.scenario)}</textarea></label>
+        <div class="row wrap end"><button class="btn ghost" data-x="back">Back</button><button class="btn" data-x="fit">↻ Redo</button><button class="btn primary" data-x="save">Save</button></div>`;
+    };
+    const busy = (msg) => { body.innerHTML = `<p class="muted"><span class="spin-sm"></span> ${msg}</p>`; };
+    const keepList = () => [...$$('[data-keep]:checked', el).map((x) => claims[+x.dataset.keep].summary),
+      ...(el.querySelector('[data-extra]')?.value || '').split('\n').map((t) => t.trim()).filter(Boolean)];
+    let keep = prev?.keep || [];
+    let settings = prev?.settings || [];
+    const settingList = () => conflicts.map((cf, i) => ({
+      summary: cf.summary, quote: cf.quote,
+      keep: !!el.querySelector(`[data-ckeep="${i}"]`)?.checked,
+      note: (el.querySelector(`[data-cnote="${i}"]`)?.value || '').trim(),
+    }));
+    el.addEventListener('change', (e) => {
+      const k = e.target.dataset.ckeep;
+      if (k != null) el.querySelector(`[data-cnote="${k}"]`).disabled = e.target.checked;
+    });
+    el.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-x]');
+      if (!b) return;
+      if (b.dataset.x === 'asis') return close();
+      if (b.dataset.x === 'back') return step1();
+      if (b.dataset.x === 'fit') {
+        if (el.querySelector('[data-extra]')) { keep = keepList(); settings = settingList(); }
+        busy(`Fitting ${esc(c.name)} into the story…`);
+        try {
+          const raw = await generate(conn, helperGen(Math.max(900, estimateTokens(c.description + c.personality + c.scenario) * 2 + 300)), { messages: buildStoryFit(c, storyContext(chat, charId), keep, settings) });
+          result = parseStoryFit(raw);
+          step2();
+        } catch (err) { toast(err instanceof TypeError ? "Couldn't reach the API" : err.message, 5000); step1(); }
+      }
+      if (b.dataset.x === 'save') {
+        chat.fits ||= {};
+        chat.fits[charId] = {
+          description: el.querySelector('[data-d]').value.trim() || result.description,
+          personality: el.querySelector('[data-p]').value.trim(), scenario: el.querySelector('[data-s]').value.trim(),
+          keep, settings, cardKey: adaptationKey({}, cardKey(c)), at: Date.now(),
+        };
+        await saveChat(chat);
+        close();
+        toast(`${c.name} now fits this story`);
+        if (location.hash === `#/chat/${chat.id}/settings`) viewChatSettings(chat);
+        if (chat.worldId) adaptCast(chat); // the world adaptation builds on the fitted version
+      }
+    });
+    try {
+      ({ claims, conflicts } = parseFitAnalysis(await generate(conn, helperGen(1200), { messages: buildFitAnalysis(c, storyContext(chat, charId)) })));
+    } catch (err) {
+      claims = []; conflicts = [];
+      toast("Couldn't analyse the card; you can still fit it", 4000);
+    }
+    step1();
+  });
+}
+
+const cardKey = (c) => [c.description, c.personality, c.scenario].join('\u0001');
+
+/** View or edit a saved fit, refit, or remove it. */
+function fitMenu(chat, charId) {
+  const c = S.chars[charId];
+  const f = chat.fits?.[charId];
+  if (!c || !f) return fitToStory(chat, charId);
+  menu(`${c.name} in this story`, [
+    { label: 'View / edit', run: () => sheet(`<h3>${esc(c.name)} in this story</h3>
+        ${f.keep?.length ? `<p class="hint">Kept from the card: ${esc(f.keep.join('; '))}</p>` : ''}
+        ${f.settings?.length ? `<p class="hint">Setting: ${esc(f.settings.map((x) => `${x.summary} → ${x.keep ? 'kept' : x.note || 'adapted by the AI'}`).join('; '))}</p>` : ''}
+        <label>Description<textarea class="input" rows="9" data-d>${esc(f.description)}</textarea></label>
+        <label>Personality<textarea class="input" rows="2" data-p>${esc(f.personality)}</textarea></label>
+        <label>How they fit into the story<textarea class="input" rows="2" data-s>${esc(f.scenario)}</textarea></label>
+        <details class="orig"><summary class="muted small">Original card description</summary><div class="small pre">${esc(c.description)}</div></details>
+        <div class="row end"><button class="btn ghost" data-x="0">Cancel</button><button class="btn primary" data-x="1">Save</button></div>`,
+      (el, close) => el.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-x]');
+        if (!b) return;
+        if (b.dataset.x === '1') {
+          Object.assign(f, { description: el.querySelector('[data-d]').value.trim() || f.description, personality: el.querySelector('[data-p]').value.trim(), scenario: el.querySelector('[data-s]').value.trim() });
+          await saveChat(chat);
+          if (chat.worldId) adaptCast(chat);
+        }
+        close();
+      })) },
+    { label: 'Refit to the story now', run: () => fitToStory(chat, charId) },
+    { label: 'Remove fit (use the card as written)', danger: true, run: async () => {
+      delete chat.fits[charId]; await saveChat(chat); viewChatSettings(chat); if (chat.worldId) adaptCast(chat);
+    } },
+  ]);
+}
+
 // =====================================================================
 // WORLDS
 // =====================================================================
@@ -877,12 +1037,13 @@ function pickPersona(title, currentId = null, allowDefault = false) {
 function castFor(chat) {
   const world = S.worlds[chat.worldId];
   const persona = personaFor(chat);
-  if (!world) return { characters: S.chars, persona };
-  const ad = chat.adaptations || {};
   const characters = { ...S.chars };
+  for (const id of chat.characterIds) if (S.chars[id] && chat.fits?.[id]) characters[id] = fittedChar(chat, S.chars[id]);
+  if (!world) return { characters, persona };
+  const ad = chat.adaptations || {};
   for (const id of chat.characterIds) {
     const a = ad[id];
-    if (S.chars[id] && a?.worldId === world.id && a.text) characters[id] = { ...S.chars[id], description: a.text };
+    if (characters[id] && a?.worldId === world.id && a.text) characters[id] = { ...characters[id], description: a.text };
   }
   const pa = ad['persona:' + persona.id];
   return { characters, persona: pa?.worldId === world.id && pa.text ? { ...persona, description: pa.text } : persona };
@@ -890,7 +1051,7 @@ function castFor(chat) {
 
 /** Everyone whose description gets adapted in this chat: [{ key, name, description, isPlayer }]. */
 function adaptationTargets(chat, world) {
-  const out = chat.characterIds.map((id) => S.chars[id]).filter((c) => c?.description?.trim())
+  const out = chat.characterIds.map((id) => fittedChar(chat, S.chars[id])).filter((c) => c?.description?.trim())
     .map((c) => ({ key: c.id, name: c.name, description: c.description, isPlayer: false }));
   const p = personaFor(chat);
   if (world.adaptPersona && p.description?.trim()) out.push({ key: 'persona:' + p.id, name: p.name, description: p.description, isPlayer: true });
@@ -2261,10 +2422,12 @@ function showLastPrompt() {
 async function addMembers(chat) {
   const r = await pickCharacters('Add characters', chat.characterIds, 'Add');
   if (!r) return;
+  const underway = chat.messages.some((m) => msgText(m).trim());
   chat.characterIds.push(...r.ids);
   if (r.allGreetings) r.ids.forEach((id) => { const g = greetingMessage(S.chars[id], personaFor(chat).name); if (g) chat.messages.push(g); });
   await saveChat(chat);
   route();
+  if (underway) for (const id of r.ids) await fitToStory(chat, id); // a story is under way: offer to fit each newcomer
   if (chat.worldId) adaptCast(chat);
 }
 
@@ -2372,7 +2535,7 @@ function viewChatSettings(chat) {
       <div class="row"><img class="p-av" src="${personaAvatar(personaFor(chat))}" alt=""><div class="grow"><b>You: ${esc(personaFor(chat).name)}</b>
         <div class="muted small">${chat.personaId ? 'Persona chosen for this chat' : 'Using your default persona'}</div></div><button class="btn sm" data-act="persona">Change</button></div></section>
     <section class="panel"><div class="row between"><h2>Characters</h2><button class="btn sm" data-act="add">${ICON.plus} Add</button></div>
-      ${members.map((c, i) => `<div class="member"><img src="${avatarOf(c)}" alt=""><span class="grow">${esc(c.name)}</span>
+      ${members.map((c, i) => `<div class="member"><img src="${avatarOf(c)}" alt=""><span class="grow">${esc(c.name)}${S.chars[c.id] ? `<br>${chat.fits?.[c.id] ? `<button class="badge ok fitb" data-act="fit" data-id="${c.id}">✓ Fitted to story${chat.fits[c.id].cardKey !== adaptationKey({}, cardKey(S.chars[c.id])) ? ' · card changed' : ''}</button>` : `<button class="badge fitb" data-act="fit" data-id="${c.id}">Fit to story…</button>`}` : ''}</span>
         <button class="icon-btn xs" data-act="up" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">▲</button>
         <label class="check small"><input type="checkbox" data-mute="${c.id}" ${chat.mutedIds.includes(c.id) ? 'checked' : ''}> mute</label>
         <button class="icon-btn sm" data-act="remove" data-id="${c.id}" aria-label="Remove">${ICON.trash}</button></div>`).join('')}
@@ -2420,6 +2583,7 @@ function viewChatSettings(chat) {
   handleActs({
     persona: async () => { await switchChatPersona(chat); },
     adView: (el) => viewAdaptation(chat, el.dataset.k),
+    fit: (el) => fitMenu(chat, el.dataset.id),
     adRedo: (el) => { adaptCast(chat, { force: [el.dataset.k], quiet: false }); setTimeout(() => refreshWorldPanel(chat), 30); },
     tracker: () => go(`/chat/${chat.id}/tracker`),
     add: () => addMembers(chat),

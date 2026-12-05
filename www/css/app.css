@@ -327,3 +327,13 @@ button.pick:active { background: var(--bg3); }
 .badge .spin-sm { display: inline-block; vertical-align: -1px; width: 9px; height: 9px; }
 details.orig { margin: 8px 0; }
 .pre { white-space: pre-wrap; background: var(--bg); border-radius: 8px; padding: 8px; margin-top: 6px; max-height: 30dvh; overflow-y: auto; }
+
+/* ---------- fit to story ---------- */
+.badge.fitb { border: 0; font: inherit; font-size: 11.5px; margin: 4px 0 0; cursor: pointer; }
+.check.claim { align-items: flex-start; }
+.check.claim input { margin-top: 2px; }
+.conflict { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; background: var(--bg); }
+.conflict textarea { margin: 8px 0 2px; font-size: 14px; }
+.conflict textarea:disabled { opacity: .45; }
+.conflict .check { margin: 4px 0 0; }
+.fit-h { margin-top: 14px; }

@@ -21,6 +21,22 @@ function reply(j) {
     const traits = (finalUser.match(/Everyone in this world has:\n([^\n]+)/) || [])[1] || '';
     return ['adapt', `${desc} [ADAPTED: ${traits}]`];
   }
+  if (sys.includes('find two kinds of problems')) {
+    const card = finalUser.split('## CHARACTER CARD')[1] || '';
+    const claims = card.includes('younger brother') ? [{ summary: "You are Bram's younger brother", quote: "{{user}} is Bram's younger brother." }] : [];
+    const conflicts = card.includes('kingdom') && finalUser.includes('Seattle') ? [
+      { summary: 'She rules the fantasy kingdom of Eldoria, but the story is set in modern-day Seattle', quote: 'princess of the fantasy kingdom of Eldoria', suggestion: 'heiress to a powerful family' },
+      { summary: 'She casts spells', quote: 'casts spells', suggestion: 'a talent for persuasion' },
+    ] : [];
+    return ['analyze', JSON.stringify({ claims, conflicts })];
+  }
+  if (sys.includes('join a story that is already under way')) {
+    const keep = (finalUser.split('## KEEP (leave exactly as written)')[1] || '').split('## CHARACTER CARD')[0];
+    const settings = (finalUser.split('## SETTING DETAILS')[1] || '').split('## CHARACTER CARD')[0].trim();
+    if (finalUser.includes('Name: Elara')) return ['fit', JSON.stringify({ description: `Elara, fitted. DECISIONS: ${settings.replace(/\n/g, ' ')}`, personality: '', scenario: '' })];
+    const desc = 'Bram is a gruff blacksmith.' + (keep.includes('younger brother') ? " {{user}} is Bram's younger brother." : '');
+    return ['fit', JSON.stringify({ description: desc, personality: 'Gruff but kind.', scenario: 'Bram runs the forge in the town where the story is.' })];
+  }
   if (sys.includes('continuity editor')) return ['check', JSON.stringify({ issues: [] })];
   if (sys.includes('running scene notes')) return ['tracker', JSON.stringify({ scene: { location: '', time: '', present: [], situation: '' }, entries: [] })];
   const who = (j.messages.map((m) => m.content).join('\n').match(/Write the next reply only as ([^.]+)\./) || [])[1] || 'solo';
