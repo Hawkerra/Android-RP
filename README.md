@@ -139,6 +139,8 @@ The bot is sent the current scene, plus the notes that matter right now: pinned 
 
 **Macros:** `{{char}}`, `{{user}}`, `{{members}}`, `{{time}}`, `{{date}}`, `{{random:a,b,c}}`, `{{roll:2d6}}`. In a character's **System prompt override** or **Post-history instructions**, `{{original}}` inserts the global prompt from Settings, as in SillyTavern.
 
+**Physical keyboard:** while a Bluetooth or USB keyboard is connected, tapping a text box no longer pops up the on-screen keyboard. Typing on the physical one works as normal, and everything goes back to normal when it disconnects. To turn this off: Settings → Typing → On-screen keyboard → Always show it.
+
 **Backup:** Settings → Data → Export/Import backup. The backup file includes your API keys.
 
 ## Development
@@ -159,6 +161,7 @@ node tests/mock-server.mjs &      # serves www/ and a fake API on :8765
 node tests/core.e2e.cjs           # core chat features
 node tests/worlds.e2e.cjs         # Worlds
 node tests/fit.e2e.cjs            # Fit to story
+node tests/keyboard.e2e.cjs       # physical keyboard handling
 ```
 
 Desktop browsers block most API calls from a web page (CORS). The Android app sends them through native HTTP, so Chub and other APIs work there.

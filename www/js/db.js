@@ -85,6 +85,7 @@ export function defaultSettings() {
     prompts: { ...DEFAULT_PROMPTS },
     globalLorebookIds: [],
     showNsfw: false,
+    softKeyboard: 'auto', // 'auto': hide the on-screen keyboard while a physical one is connected; 'show': always allow it
     browseSources: ['chub', 'botbooru'],
     continuity: { mode: 'auto', connectionId: '', model: '' },
     helper: { connectionId: '', model: '' }, // model for background jobs: continuity check, scene tracker, persona split

@@ -14,7 +14,7 @@ import {
   impersonateInstruction, rewriteInstruction, cleanRewrite, buildWorldAdaptation, adaptationKey, cleanAdaptation,
   buildFitAnalysis, parseFitAnalysis, buildStoryFit, parseStoryFit, trackerBlock,
 } from './engine.js';
-import { saveFile, onBack, isNative } from './native.js';
+import { saveFile, onBack, isNative, watchHardwareKeyboard } from './native.js';
 import {
   $, $$, esc, fmt, timeAgo, toast, sheet, menu, confirmBox, promptBox, pickFile, readAsDataUrl,
   autoGrow, debounce, closeTopModal, ICON,
@@ -101,6 +101,53 @@ function bindFields(root, obj, onChange) {
     });
     if (el.tagName === 'TEXTAREA' && !el.classList.contains('fixed')) requestAnimationFrame(() => autoGrow(el));
   }
+}
+
+// ---------- physical keyboard ----------
+
+// While a physical keyboard is connected (and the setting allows), text fields get inputmode="none":
+// Android then doesn't open its on-screen keyboard on tap, but typing on the physical one still works.
+const TEXT_FIELDS = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=email], input[type=password], input[type=number]';
+const kbState = { connected: false };
+
+const hideSoftKeyboard = () => kbState.connected && S.settings?.softKeyboard !== 'show';
+
+function applyKeyboardMode(root = document) {
+  const hide = hideSoftKeyboard();
+  for (const el of root.querySelectorAll ? root.querySelectorAll(TEXT_FIELDS) : []) {
+    if (hide) {
+      if (el.inputMode === 'none') continue;
+      el.dataset.im = el.getAttribute('inputmode') ?? ''; // remember any original (e.g. url, numeric)
+      el.inputMode = 'none';
+    } else if (el.dataset.im !== undefined) {
+      if (el.dataset.im) el.setAttribute('inputmode', el.dataset.im); else el.removeAttribute('inputmode');
+      delete el.dataset.im;
+    }
+  }
+}
+
+function setPhysicalKeyboard(connected) {
+  if (kbState.connected === connected) return;
+  kbState.connected = connected;
+  applyKeyboardMode();
+  // If a field is focused when a keyboard connects, refocus it so the on-screen keyboard closes now.
+  const a = document.activeElement;
+  if (connected && hideSoftKeyboard() && a?.matches?.(TEXT_FIELDS)) { a.blur(); setTimeout(() => a.focus(), 50); }
+}
+
+function initPhysicalKeyboard() {
+  // New screens and pop-up sheets are added all the time; mark their fields as they appear.
+  new MutationObserver((muts) => {
+    if (!hideSoftKeyboard()) return;
+    for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) applyKeyboardMode(n.matches?.(TEXT_FIELDS) ? n.parentNode : n);
+  }).observe(document.body, { childList: true, subtree: true });
+  watchHardwareKeyboard(setPhysicalKeyboard).then((native) => {
+    if (native) return;
+    // Browser fallback: on-screen keyboards report key code 229 for typing; a real key code means a physical keyboard.
+    document.addEventListener('keydown', (e) => {
+      if (!kbState.connected && e.key && e.key.length === 1 && e.keyCode && e.keyCode !== 229 && !e.isComposing) setPhysicalKeyboard(true);
+    }, true);
+  });
 }
 
 // ---------- routing ----------
@@ -412,6 +459,12 @@ function homeSettings() {
       <div class="muted small">Used in new chats. Each chat can pick its own persona.</div></div>
       <button class="btn sm" data-act="tab" data-tab="personas">Manage</button></div></section>
 
+  <section class="panel"><h2>Typing</h2>
+    <label>On-screen keyboard<select class="input" data-bind="softKeyboard">
+      <option value="auto">Hide it while a physical keyboard is connected</option>
+      <option value="show">Always show it</option></select></label>
+    <p class="hint">${kbState.connected ? '⌨️ A physical keyboard is connected right now.' : 'No physical keyboard detected right now.'}</p></section>
+
   <section class="panel"><h2>Chat background</h2>
     <label class="check"><input type="checkbox" data-bind="chatBg.enabled"> Show the character's image behind the chat</label>
     ${num('chatBg.blur', 'Blur', 0, 40, 1)}
@@ -469,7 +522,7 @@ function homeSettings() {
 function wireSettings() {
   const s = S.settings;
   const main = $('#main');
-  bindFields(main, s, () => persistSettings());
+  bindFields(main, s, (path) => { persistSettings(); if (path === 'softKeyboard') applyKeyboardMode(); });
   main.addEventListener('input', (e) => {
     const el = e.target.closest('[data-cbind]');
     if (!el) return;
@@ -2623,6 +2676,7 @@ async function boot() {
     await saveSettings(S.settings);
   }
   window.addEventListener('hashchange', route);
+  initPhysicalKeyboard();
   onBack(() => {
     if (closeTopModal()) return true;
     if (S.editingMsg) { S.editingMsg = null; route(); return true; }

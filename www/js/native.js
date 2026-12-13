@@ -94,3 +94,17 @@ export function onBack(handler) {
   if (!isNative || !App) return;
   App.addListener('backButton', () => { if (!handler()) App.exitApp(); });
 }
+
+/**
+ * Reports whether a physical keyboard is connected: cb(true|false) now and on every change.
+ * Uses the app's native HardwareKeyboard plugin; in a browser it never calls back (see keydown fallback in app.js).
+ */
+export async function watchHardwareKeyboard(cb) {
+  const kb = plugin('HardwareKeyboard');
+  if (!isNative || !kb) return false;
+  try {
+    kb.addListener('change', (e) => cb(!!e.connected));
+    cb(!!(await kb.status()).connected);
+    return true;
+  } catch { return false; }
+}
