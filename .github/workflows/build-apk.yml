@@ -1,9 +1,16 @@
 name: Build Android APK
 
+# #region Build triggers
 on:
   push:
     branches: [main]
+    # Changes to documentation, tests or tools alone don't change the app, so they don't rebuild it.
+    paths-ignore:
+      - '**.md'
+      - 'tests/**'
+      - 'tools/**'
   workflow_dispatch:
+# #endregion
 
 permissions:
   contents: write

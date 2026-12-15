@@ -1,5 +1,7 @@
 // Small DOM helpers: escaping, message formatting, modals, toasts.
 
+// ---------- DOM & formatting ----------
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -28,6 +30,8 @@ export function timeAgo(t) {
   if (d < 604800) return `${Math.floor(d / 86400)}d`;
   return new Date(t).toLocaleDateString();
 }
+
+// ---------- Toasts, sheets & dialogs ----------
 
 let toastTimer;
 export function toast(msg, ms = 2600) {
@@ -114,6 +118,8 @@ export function readAsDataUrl(file) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
 }
 
+// ---------- Small helpers ----------
+
 export function autoGrow(ta) {
   ta.style.height = 'auto';
   ta.style.height = Math.min(ta.scrollHeight, 180) + 'px';
@@ -125,6 +131,8 @@ export function debounce(fn, ms = 400) {
   d.flush = (...a) => { clearTimeout(t); fn(...a); };
   return d;
 }
+
+// ---------- Icons ----------
 
 export const ICON = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',

@@ -145,6 +145,8 @@ The bot is sent the current scene, plus the notes that matter right now: pinned 
 
 ## Development
 
+Every change is logged in [CHANGES.md](CHANGES.md), along with where each feature's code lives (file and line range). `node tools/codemap.mjs` keeps those line numbers current.
+
 The app is plain HTML/CSS/JS in `www/`, with no build step. It's wrapped for Android with [Capacitor](https://capacitorjs.com).
 
 ```bash

@@ -870,6 +870,7 @@ function viewPersonaEditor(p) {
   });
 }
 
+// #region Persona split
 /** Asks the model to sort a persona's text into public and private sections, then shows a preview. */
 async function splitPersona(p, done) {
   const text = [p.description, p.private].filter((t) => t.trim()).join('\n\n');
@@ -902,6 +903,7 @@ async function splitPersona(p, done) {
     close();
   }));
 }
+// #endregion
 
 /**
  * Searchable persona picker. Resolves with a persona id, null for "use default" (when allowDefault),
@@ -1397,6 +1399,7 @@ function viewCharEditor(c) {
   });
 }
 
+// #region Greeting generator
 /**
  * Writes a greeting for character c from its card, with optional guidance, in a preview sheet
  * where it can be regenerated before being used as the first message or an alternate greeting.
@@ -1482,6 +1485,7 @@ function greetingGenerator(c, done) {
     });
   }).then(() => abort?.abort());
 }
+// #endregion
 
 const safeName = (s) => s.replace(/[^\w-]+/g, '_').slice(0, 40) || 'export';
 
@@ -1489,6 +1493,7 @@ const safeName = (s) => s.replace(/[^\w-]+/g, '_').slice(0, 40) || 'export';
 // LOREBOOK EDITOR  (id = book id, or "char:<id>" for an embedded book)
 // =====================================================================
 
+// #region Lorebook editor
 function viewLoreEditor(id) {
   let book; let persist;
   if (id.startsWith('char:')) {
@@ -1595,6 +1600,7 @@ function viewLoreEditor(id) {
     ]),
   });
 }
+// #endregion
 
 // =====================================================================
 // CHUB BROWSER
@@ -1859,6 +1865,7 @@ function viewChat(chat) {
   });
 }
 
+// #region Chat background
 /** Character shown behind the chat: whoever spoke last, else the first member. */
 function chatBgChar(chat) {
   for (let i = chat.messages.length - 1; i >= 0; i--) {
@@ -1885,6 +1892,7 @@ function updateChatBg(chat) {
   requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.add('on')));
   [...host.children].slice(0, -1).forEach((old) => { old.classList.remove('on'); setTimeout(() => old.remove(), 700); });
 }
+// #endregion
 
 async function switchChatPersona(chat) {
   const id = await pickPersona('Your persona in this chat', chat.personaId, true);
@@ -1896,6 +1904,7 @@ async function switchChatPersona(chat) {
   if (location.hash === '#/chat/' + chat.id && $('#msgs')) renderMessages(chat); else route();
 }
 
+// #region Director display
 function updateDirectorUi(chat) {
   if (location.hash !== '#/chat/' + chat.id) return;
   const t = $('#dirText');
@@ -1905,6 +1914,7 @@ function updateDirectorUi(chat) {
   $('#dirBtn')?.classList.toggle('on', !!chat.director.text.trim());
   if (!chat.director.text.trim()) $('#director')?.classList.remove('open');
 }
+// #endregion
 
 function renderMessages(chat) {
   const box = $('#msgs');

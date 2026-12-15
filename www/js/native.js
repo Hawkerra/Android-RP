@@ -4,6 +4,8 @@ const Cap = window.Capacitor;
 export const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plugin = (name) => (Cap && Cap.Plugins ? Cap.Plugins[name] : null);
 
+// ---------- HTTP (with native fallback for CORS) ----------
+
 // Hosts where browser fetch failed (CORS) – go straight to native HTTP next time.
 const nativeOnlyHosts = new Set();
 
@@ -61,6 +63,8 @@ export async function request(url, { method = 'GET', headers = {}, body, signal,
   };
 }
 
+// ---------- Saving files ----------
+
 function blobToBase64(blob) {
   return new Promise((res, rej) => {
     const r = new FileReader();
@@ -88,12 +92,16 @@ export async function saveFile(filename, blob) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+// ---------- Back button ----------
+
 /** Hardware back button. handler() returns true if it navigated; otherwise the app exits. */
 export function onBack(handler) {
   const App = plugin('App');
   if (!isNative || !App) return;
   App.addListener('backButton', () => { if (!handler()) App.exitApp(); });
 }
+
+// ---------- Physical keyboard detection ----------
 
 /**
  * Reports whether a physical keyboard is connected: cb(true|false) now and on every change.
